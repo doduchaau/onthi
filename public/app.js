@@ -312,14 +312,17 @@ async function initStorageAndLoadLetters() {
     return;
   } catch {
     let staticItems = [];
-    try {
-      const staticRes = await fetch('./data/letters.json', { cache: 'no-store' });
-      if (staticRes.ok) {
-        const parsed = await staticRes.json();
-        staticItems = sanitizeImportedArray(parsed);
+    for (const candidateUrl of ['./data/letters.json', '../data/letters.json']) {
+      try {
+        const staticRes = await fetch(candidateUrl, { cache: 'no-store' });
+        if (staticRes.ok) {
+          const parsed = await staticRes.json();
+          staticItems = sanitizeImportedArray(parsed);
+          if (staticItems.length > 0) break;
+        }
+      } catch {
+        // Try next candidate path
       }
-    } catch {
-      staticItems = [];
     }
 
     storageMode = 'local';
