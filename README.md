@@ -11,7 +11,7 @@
   - **Xóa giáo trình**: Xóa bài khỏi kho và đồng bộ cập nhật DB với hộp thoại xác nhận.
   - **Sao lưu / Nhập đề JSON**: Xuất toàn bộ kho đề ra file `.json`, nhập hàng loạt, hoặc đồng bộ dữ liệu cũ từ `LocalStorage` lên DB chỉ với 1 lần bấm.
 - **Thêm & Tự động tách 6 đoạn**:
-  - Dán nguyên văn bức thư từ giáo trình, tự động nhận diện cấu trúc `标题 – 称呼 – 正文 – 落款 – 日期` và tách thành đúng 6 đoạn để kiểm tra/chỉnh sửa trước khi lưu.
+  - Dán nguyên văn bức thư từ giáo trình, tự động nhận diện cấu trúc `标题 (1) – 称呼 (1) – 正文 (3) – 落款与日期 (1)` (hoặc bỏ `标题` để dành 4 đoạn cho `正文`) và tách thành đúng 6 đoạn mà không làm thay đổi nội dung gốc.
 - **Phòng Thi (30分 = 5分 × 6)**:
   - **Chế độ 1 — Sắp xếp nhanh**: Kéo thả hoặc bấm nút lên/xuống sắp xếp 6 đoạn xáo trộn, tính giờ và chấm điểm theo từng vị trí.
   - **Chế độ 2 — Thi thử 答题卡**: Nhìn đề xáo trộn bên trái, tích đánh dấu đoạn đã chép, gõ lại chữ Hán theo 6 vị trí và nhập dãy số thứ tự (`写出序号`), chấm điểm tự động bằng thuật toán **LCS Character Diff** tô màu từng chữ đúng/sai/thiếu.
@@ -25,6 +25,7 @@
 ├── public/
 │   ├── index.html      # Giao diện chính (Tailwind CSS CDN + 4 màn hình)
 │   ├── styles.css      # CSS tùy chỉnh cho bố cục đề thi & kéo thả
+│   ├── splitter.js     # Thuật toán tách đoạn thư tín chuẩn 5 thành phần (6 đoạn)
 │   └── app.js          # Logic frontend, API client & bộ chấm điểm LCS
 ├── src/
 │   └── db.js           # Tầng DB đơn giản (node:sqlite + fallback JSON)

@@ -702,7 +702,14 @@ function renderStandardLetterHtml(segments) {
     if (role === '落款' || role === '日期' || role === '落款与日期') {
       return `<div class="text-right font-medium">${text}</div>`;
     }
-    return `<div class="text-left zh-indent">${text}</div>`;
+    const lines = String(seg.text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length <= 1) {
+      return `<div class="text-left zh-indent">${text}</div>`;
+    }
+    return lines.map((line) => {
+      const cls = /^敬礼[！!]?$/.test(line) ? 'text-left' : 'text-left zh-indent';
+      return `<div class="${cls}">${escapeHtml(line)}</div>`;
+    }).join('');
   }).join('');
 }
 
@@ -721,7 +728,7 @@ function previewLetter(id) {
           <div class="flex items-start gap-2.5 text-xs bg-slate-50 p-2.5 rounded-lg border border-slate-100">
             <span class="w-5 h-5 rounded-full bg-ink text-white font-bold flex items-center justify-center shrink-0">${idx + 1}</span>
             <span class="px-1.5 py-0.5 rounded bg-blue-100 text-ink font-zh font-semibold shrink-0">${escapeHtml(s.role)}</span>
-            <span class="font-zh text-slate-700 leading-relaxed">${escapeHtml(s.text)}</span>
+            <span class="font-zh text-slate-700 leading-relaxed">${escapeHtml(s.text).replace(/\n/g, '<br/>')}</span>
           </div>
         `).join('')}
       </div>
@@ -1173,38 +1180,10 @@ function clearEditor() {
 }
 
 function detectSegmentRole(text, idx, total) {
-  const t = text.trim();
-  const isDate = /(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}[./-]\d{1,2}[./-]\d{1,2})/.test(t);
-  if (isDate && t.length <= 30) return '日期';
-  if (idx === 0 && t.length <= 45 && !/[：:]$/.test(t) && !/[。！？]$/.test(t)) return '标题';
-  if (/[：:]$/.test(t) && t.length <= 45) return '称呼';
-  if (/(此致|敬礼|顺颂商祺|祝商祺|商祺|顺致商祺)/.test(t) && t.length <= 30) return '祝颂语';
-  if (idx >= total - 2 && isDate) return '落款与日期';
-  if (idx >= total - 2 && t.length <= 45 && /(公司|部|经理|厂|中心|贸易|商贸|有限公司)/.test(t)) return '落款';
-  if (idx === total - 1) return isDate ? '日期' : '落款';
+  if (window.LetterSplitter && typeof window.LetterSplitter.detectSegmentRole === 'function') {
+    return window.LetterSplitter.detectSegmentRole(text, idx, total);
+  }
   return '正文';
-}
-
-function splitSentenceBalanced(text) {
-  const parts = text.match(/[^。！？!?]+[。！？!?]?/g);
-  if (parts && parts.length >= 2) {
-    const halfLen = text.length / 2;
-    let acc = '';
-    let splitIdx = 1;
-    for (let i = 0; i < parts.length - 1; i++) {
-      acc += parts[i];
-      splitIdx = i + 1;
-      if (acc.length >= halfLen) break;
-    }
-    return [parts.slice(0, splitIdx).join('').trim(), parts.slice(splitIdx).join('').trim()];
-  }
-  const commaParts = text.match(/[^，,]+[，,]?/g);
-  if (commaParts && commaParts.length >= 2) {
-    const mid = Math.ceil(commaParts.length / 2);
-    return [commaParts.slice(0, mid).join('').trim(), commaParts.slice(mid).join('').trim()];
-  }
-  const midChar = Math.ceil(text.length / 2);
-  return [text.slice(0, midChar).trim(), text.slice(midChar).trim()];
 }
 
 function autoSplitText() {
@@ -1214,76 +1193,34 @@ function autoSplitText() {
     return;
   }
 
-  let chunks = raw
-    .split(/\r?\n+/)
-    .map((line) => line.trim().replace(/^[（(]?[1-6一二三四五六][）).、\s]+/, '').trim())
-    .filter(Boolean);
-
-  let guard = 0;
-  while (chunks.length < 6 && guard < 20) {
-    guard++;
-    let maxIdx = 0;
-    let maxLen = -1;
-    chunks.forEach((c, i) => {
-      if (c.length > maxLen) {
-        maxLen = c.length;
-        maxIdx = i;
-      }
-    });
-    if (chunks[maxIdx].length < 4) {
-      chunks.push('');
-      continue;
-    }
-    const [left, right] = splitSentenceBalanced(chunks[maxIdx]);
-    chunks.splice(maxIdx, 1, left, right);
+  const segments = window.LetterSplitter.splitLetterIntoSixSegments(raw);
+  if (!segments || segments.length < 6) {
+    showToast('Nội dung quá ngắn hoặc chưa đủ câu để tách thành 6 đoạn. Vui lòng kiểm tra lại.', 'warning');
+    return;
   }
 
-  guard = 0;
-  while (chunks.length > 6 && guard < 30) {
-    guard++;
-    let mergeIdx = 2;
-    if (chunks.length <= 4) {
-      mergeIdx = 0;
-    } else {
-      let bestIdx = 2;
-      let minCombined = Infinity;
-      const endLimit = Math.max(2, chunks.length - 3);
-      for (let i = 2; i < endLimit; i++) {
-        const combinedLen = chunks[i].length + chunks[i + 1].length;
-        if (combinedLen < minCombined) {
-          minCombined = combinedLen;
-          bestIdx = i;
-        }
-      }
-      mergeIdx = bestIdx;
-    }
-    const merged = `${chunks[mergeIdx]}\n${chunks[mergeIdx + 1]}`;
-    chunks.splice(mergeIdx, 2, merged);
-  }
-
-  editorDraftSegments = chunks.slice(0, 6).map((text, idx) => ({
-    role: detectSegmentRole(text, idx, 6),
-    text
-  }));
-
+  editorDraftSegments = segments;
   renderEditorSegments();
   document.getElementById('editor-segments-panel').classList.remove('hidden');
-  showToast('Đã tự động tách thành 6 đoạn! Bạn có thể kiểm tra và chỉnh sửa lại trước khi lưu.', 'success');
+  showToast('Đã tự động tách thành 6 đoạn đúng chuẩn giáo trình! Bạn có thể kiểm tra trước khi lưu.', 'success');
 }
 
 function renderEditorSegments() {
   const container = document.getElementById('editor-segments-list');
-  container.innerHTML = editorDraftSegments.map((seg, idx) => `
-    <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row gap-3 items-start">
-      <div class="flex sm:flex-col items-center gap-2 shrink-0 w-full sm:w-32">
-        <span class="px-2.5 py-1 rounded-lg bg-ink text-white text-xs font-bold">Đoạn ${idx + 1}</span>
-        <select id="edit-seg-role-${idx}" class="flex-1 sm:w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-zh font-semibold text-ink focus:outline-none focus:border-ink">
-          ${ROLE_OPTIONS.map((r) => `<option value="${r}" ${seg.role === r ? 'selected' : ''}>${r}</option>`).join('')}
-        </select>
+  container.innerHTML = editorDraftSegments.map((seg, idx) => {
+    const lineCount = Math.min(10, Math.max(2, String(seg.text || '').split(/\r?\n/).length));
+    return `
+      <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row gap-3 items-start">
+        <div class="flex sm:flex-col items-center gap-2 shrink-0 w-full sm:w-32">
+          <span class="px-2.5 py-1 rounded-lg bg-ink text-white text-xs font-bold">Đoạn ${idx + 1}</span>
+          <select id="edit-seg-role-${idx}" class="flex-1 sm:w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-zh font-semibold text-ink focus:outline-none focus:border-ink">
+            ${ROLE_OPTIONS.map((r) => `<option value="${r}" ${seg.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+          </select>
+        </div>
+        <textarea id="edit-seg-text-${idx}" rows="${lineCount}" class="w-full p-2.5 rounded-lg border border-slate-200 bg-white font-zh text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-ink/20 focus:border-ink">${escapeHtml(seg.text)}</textarea>
       </div>
-      <textarea id="edit-seg-text-${idx}" rows="2" class="w-full p-2.5 rounded-lg border border-slate-200 bg-white font-zh text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-ink/20 focus:border-ink">${escapeHtml(seg.text)}</textarea>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 async function saveCustomLetter(startImmediately) {
@@ -1910,7 +1847,7 @@ function showResults(report) {
   } else {
     badge.textContent = 'Cần ôn tập thêm (需加强)';
     badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-crimson';
-    summary = 'Hãy xem kỹ cấu trúc 标题 – 称呼 – 正文 – 落款 – 日期 và luyện chép lại cho thật chính xác.';
+    summary = 'Hãy xem kỹ cấu trúc 标题 – 称呼 – 正文 (3 đoạn) – 落款与日期 và luyện chép lại cho thật chính xác.';
   }
   document.getElementById('res-summary-text').textContent = summary;
 
@@ -1959,7 +1896,7 @@ function showResults(report) {
         ${!d.isCorrect ? `
           <div class="bg-red-50/50 rounded-xl p-3 border border-red-100 space-y-1">
             <div class="text-[11px] font-semibold text-crimson">Đoạn bạn đã xếp (#${d.userNum}):</div>
-            <div class="font-zh text-sm text-slate-700 leading-relaxed">${escapeHtml(d.userText)}</div>
+            <div class="font-zh text-sm text-slate-700 leading-relaxed">${escapeHtml(d.userText).replace(/\n/g, '<br/>')}</div>
           </div>
         ` : ''}
       `}
