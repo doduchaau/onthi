@@ -1,0 +1,22 @@
+{
+  "name": "onthi-tieng-trung-thu-tin",
+  "version": "1.0.0",
+  "description": "Hệ thống ôn tập và chấm thi Viết Thư tín Thương mại Tiếng Trung (连段成篇 - 30分) với lưu trữ DB đơn giản.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "keywords": [
+    "chinese",
+    "business-chinese",
+    "exam-practice",
+    "sqlite",
+    "vietnamese"
+  ],
+  "license": "MIT"
+}

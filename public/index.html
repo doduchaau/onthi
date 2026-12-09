@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>连段成篇 - Ôn tập Viết Thư tín Thương mại Tiếng Trung (30分)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter for Vietnamese UI, Noto Sans SC & Noto Serif SC for Chinese exam typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@500;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans SC', 'sans-serif'],
+            zh: ['Noto Sans SC', 'Inter', 'sans-serif'],
+            serifZh: ['Noto Serif SC', 'serif'],
+          },
+          colors: {
+            paper: '#f7f5f0',
+            ink: '#1e3a5f',
+            inkDark: '#142842',
+            crimson: '#b91c1c',
+            crimsonLight: '#fef2f2',
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Custom Modal for Preview / Backup / Confirmations -->
+  <div id="modal-overlay" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div id="modal-box" class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden border border-slate-200">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+        <h3 id="modal-title" class="font-bold text-lg text-ink"></h3>
+        <button onclick="closeModal()" class="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition" aria-label="Đóng">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="modal-body" class="p-6 overflow-y-auto flex-1"></div>
+      <div id="modal-footer" class="px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 flex justify-end gap-2"></div>
+    </div>
+  </div>
+
+  <!-- Top Academic Header -->
+  <header class="bg-ink text-white shadow-md sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between py-3 gap-3">
+        <!-- Brand -->
+        <div class="flex items-center gap-3 cursor-pointer" onclick="switchView('library')">
+          <div class="w-10 h-10 rounded-xl bg-crimson flex items-center justify-center font-serif-zh font-bold text-xl shadow-inner border border-red-400/40 shrink-0">
+            篇
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="font-bold text-base sm:text-lg leading-tight tracking-tight">
+                连段成篇 · Ôn thi Thư tín Thương mại
+              </h1>
+              <button id="storage-status-badge" onclick="openGitHubSyncModal()" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white/15 hover:bg-white/25 text-blue-100 border border-white/20 transition cursor-pointer" title="Nhấn để cấu hình lưu trực tiếp lên GitHub">
+                Đang kết nối DB...
+              </button>
+            </div>
+            <p class="text-xs text-blue-200/90">商务汉语信函 · Hệ thống luyện sắp xếp &amp; chấm thi 30 điểm</p>
+          </div>
+        </div>
+
+        <!-- Navigation Tabs -->
+        <nav class="flex items-center gap-1.5 bg-inkDark/60 p-1 rounded-xl self-start sm:self-auto overflow-x-auto max-w-full">
+          <button id="nav-library" onclick="switchView('library')" class="nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition whitespace-nowrap flex items-center gap-1.5">
+            <span>📚</span> Kho Giáo Trình
+          </button>
+          <button id="nav-editor" onclick="openNewEditor()" class="nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition whitespace-nowrap flex items-center gap-1.5">
+            <span>✂️</span> Thêm &amp; Tách Đoạn
+          </button>
+          <button id="nav-exam" onclick="switchView('exam')" class="nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition whitespace-nowrap flex items-center gap-1.5">
+            <span>📝</span> Phòng Thi (30分)
+          </button>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Container -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- ========================================================= -->
+    <!-- VIEW 1: LIBRARY (Kho giáo trình & Quản lý đề)             -->
+    <!-- ========================================================= -->
+    <section id="view-library" class="space-y-6">
+      <!-- Exam Prompt Banner -->
+      <div class="exam-sheet rounded-2xl p-5 sm:p-6 border-l-4 border-l-crimson">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-red-50 text-crimson text-xs font-semibold border border-red-200">
+              <span>Yêu cầu đề thi chuẩn</span>
+              <span>•</span>
+              <span>30分 (5分 × 6)</span>
+            </div>
+            <p class="font-serif-zh text-base sm:text-lg font-bold text-slate-900 leading-relaxed">
+              连段成篇。请将以下6个乱序段落排成一封完整的商务信函，并在答题卡上写出序号及完整内容。（30分）
+            </p>
+            <p class="text-xs sm:text-sm text-slate-600">
+              Cấu trúc chuẩn 6 đoạn: <strong class="text-ink">标题 (Tiêu đề) – 称呼 (Xưng hô) – 正文 (Nội dung chính) – 落款 (Ký tên) – 日期 (Ngày tháng)</strong>.
+              Mọi giáo trình bạn thêm, sửa hoặc xóa đều được lưu trữ trực tiếp vào cơ sở dữ liệu của dự án.
+            </p>
+          </div>
+          <button onclick="openNewEditor()" class="shrink-0 px-4 py-2.5 rounded-xl bg-ink hover:bg-inkDark text-white text-sm font-semibold shadow-sm transition flex items-center justify-center gap-2">
+            <span>＋</span> Thêm đề từ Giáo trình
+          </button>
+        </div>
+      </div>
+
+      <!-- Optional LocalStorage Migration Banner -->
+      <div id="local-sync-banner" class="hidden exam-sheet rounded-2xl p-4 border-l-4 border-l-emerald-600 bg-emerald-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="text-xs sm:text-sm text-slate-700">
+          <strong class="text-emerald-800">Phát hiện dữ liệu trình duyệt cũ:</strong>
+          Có <span id="local-sync-count" class="font-bold text-emerald-900">0</span> bài giáo trình đang lưu trong LocalStorage. Bạn có muốn chuyển vào Database ngay không?
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button onclick="syncLegacyLocalStorage()" class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition">
+            Đồng bộ vào DB
+          </button>
+          <button onclick="dismissLocalSyncBanner()" class="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-medium transition">
+            Bỏ qua
+          </button>
+        </div>
+      </div>
+
+      <!-- Search & Backup Bar -->
+      <div class="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+        <div class="flex flex-col sm:flex-row gap-2.5 flex-1">
+          <div class="relative flex-1 max-w-md">
+            <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input id="library-search" type="text" oninput="renderLibrary()" placeholder="Tìm kiếm tên thư, loại thư (询盘, 报盘, 索赔...)" class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-ink/20 focus:border-ink" />
+          </div>
+          <select id="library-category-filter" onchange="renderLibrary()" class="px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-ink/20 focus:border-ink">
+            <option value="">Tất cả loại thư</option>
+          </select>
+        </div>
+        <div class="flex flex-wrap items-center justify-between md:justify-end gap-2.5">
+          <div class="flex items-center gap-1.5 text-xs text-slate-500">
+            <span id="library-count" class="font-semibold text-ink">0</span> bài trong kho
+          </div>
+          <button id="btn-github-pull" onclick="pullFromGitHub()" class="hidden px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition flex items-center gap-1.5" title="Tải dữ liệu mới nhất từ GitHub">
+            <span>🔄</span> Tải từ GitHub
+          </button>
+          <button onclick="openGitHubSyncModal()" class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-ink text-xs font-semibold transition flex items-center gap-1.5">
+            <span>☁️</span> Lưu lên GitHub
+          </button>
+          <button onclick="openDataModal()" class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition flex items-center gap-1.5">
+            <span>💾</span> Sao lưu / Nhập đề
+          </button>
+        </div>
+      </div>
+
+      <!-- Cards Grid -->
+      <div id="library-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <!-- Populated by JS -->
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 2: EDITOR (Thêm / Sửa giáo trình & Tách 6 đoạn)      -->
+    <!-- ========================================================= -->
+    <section id="view-editor" class="hidden space-y-6">
+      <!-- Edit Mode Indicator Banner -->
+      <div id="editor-edit-banner" class="hidden exam-sheet rounded-2xl p-4 border-l-4 border-l-amber-500 bg-amber-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="space-y-0.5">
+          <div class="text-xs font-bold uppercase tracking-wide text-amber-800">Chế độ chỉnh sửa giáo trình</div>
+          <p class="text-sm text-slate-800">
+            Đang sửa bài: <strong id="editor-editing-name" class="text-ink"></strong>
+          </p>
+        </div>
+        <button onclick="cancelEditMode()" class="px-4 py-2 rounded-xl bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-semibold transition self-start sm:self-auto">
+          Hủy chỉnh sửa
+        </button>
+      </div>
+
+      <div class="exam-sheet rounded-2xl p-5 sm:p-6 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+          <div>
+            <h2 id="editor-heading" class="text-lg sm:text-xl font-bold text-ink">Soạn đề từ Giáo trình &amp; Tự động tách 6 đoạn</h2>
+            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Dán nguyên văn bức thư tín thương mại tiếng Trung, hệ thống sẽ tự động nhận diện 标题 – 称呼 – 正文 – 落款 – 日期 và tách thành đúng 6 đoạn.</p>
+          </div>
+          <button onclick="fillSampleToEditor()" class="text-xs font-medium text-ink bg-blue-50 hover:bg-blue-100 px-3 py-2 rounded-lg transition self-start sm:self-auto">
+            Dán thử văn bản mẫu
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="md:col-span-2">
+            <label for="editor-title" class="block text-xs font-semibold text-slate-700 mb-1.5">Tên bài ôn tập (Tiếng Việt / Tiếng Trung)</label>
+            <input id="editor-title" type="text" placeholder="Ví dụ: Bài 1 - Thư hỏi giá (询盘信)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-ink/20 focus:border-ink" />
+          </div>
+          <div>
+            <label for="editor-category" class="block text-xs font-semibold text-slate-700 mb-1.5">Phân loại thư</label>
+            <select id="editor-category" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-ink/20 focus:border-ink">
+              <option value="Tự thêm (Giáo trình)">Tự thêm (Giáo trình)</option>
+              <option value="邀请函 (Thư mời)">邀请函 (Thư mời)</option>
+              <option value="询盘信 (Hỏi giá)">询盘信 (Hỏi giá)</option>
+              <option value="报盘信 (Báo giá)">报盘信 (Báo giá)</option>
+              <option value="还盘 / 接受报盘 (Chấp nhận báo giá)">还盘 / 接受报盘 (Chấp nhận báo giá)</option>
+              <option value="订货信 (Đặt hàng)">订货信 (Đặt hàng)</option>
+              <option value="装运信函 (Giao hàng / Vận chuyển)">装运信函 (Giao hàng / Vận chuyển)</option>
+              <option value="催款函 (Nhắc thanh toán)">催款函 (Nhắc thanh toán)</option>
+              <option value="索赔信 (Khiếu nại)">索赔信 (Khiếu nại)</option>
+              <option value="致谢信 / 回复信">致谢信 / 回复信</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="editor-raw" class="block text-xs font-semibold text-slate-700 mb-1.5">Dán toàn bộ văn bản bức thư tiếng Trung vào đây</label>
+          <textarea id="editor-raw" rows="7" placeholder="Dán bức thư gồm đủ Tiêu đề, Xưng hô, Nội dung chính, Ký tên, Ngày tháng..." class="w-full p-4 rounded-xl border border-slate-200 font-zh text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-ink/20 focus:border-ink"></textarea>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <button onclick="autoSplitText()" class="px-5 py-2.5 rounded-xl bg-ink hover:bg-inkDark text-white text-sm font-semibold shadow-sm transition flex items-center gap-2">
+            <span>✨</span> Tự động tách thành 6 đoạn
+          </button>
+          <button onclick="clearEditor()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition">
+            Xóa trắng
+          </button>
+        </div>
+      </div>
+
+      <!-- 6 Editable Segments Output -->
+      <div id="editor-segments-panel" class="exam-sheet rounded-2xl p-5 sm:p-6 space-y-4 hidden">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h3 class="font-bold text-base text-ink">Kết quả 6 đoạn chuẩn (Có thể chỉnh sửa thủ công)</h3>
+            <p class="text-xs text-slate-500">Kiểm tra lại thứ tự từ 1 đến 6 và nhãn vai trò trước khi lưu vào kho đề.</p>
+          </div>
+          <span class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 self-start">Đủ 6/6 đoạn</span>
+        </div>
+
+        <div id="editor-segments-list" class="space-y-3">
+          <!-- 6 editable boxes rendered by JS -->
+        </div>
+
+        <div class="pt-4 border-t border-slate-100 flex flex-wrap justify-end gap-3">
+          <button id="editor-cancel-btn" onclick="cancelEditMode()" class="hidden px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold transition">
+            Hủy
+          </button>
+          <button id="editor-save-btn" onclick="saveCustomLetter(false)" class="px-4 py-2.5 rounded-xl border border-ink text-ink hover:bg-blue-50 text-sm font-semibold transition">
+            Lưu vào Kho đề
+          </button>
+          <button id="editor-save-start-btn" onclick="saveCustomLetter(true)" class="px-5 py-2.5 rounded-xl bg-crimson hover:bg-red-800 text-white text-sm font-semibold shadow-sm transition flex items-center gap-2">
+            <span>🚀</span> Lưu vào kho đề &amp; Làm bài ngay
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 3: EXAM WORKSPACE (Sắp xếp & Thi thử 答题卡)         -->
+    <!-- ========================================================= -->
+    <section id="view-exam" class="hidden space-y-5">
+      <!-- Top Exam Info & Controls -->
+      <div class="exam-sheet rounded-2xl p-4 sm:p-5 space-y-4">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span id="exam-category-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-ink border border-blue-200"></span>
+              <h2 id="exam-title" class="font-bold text-base sm:text-lg text-slate-900"></h2>
+            </div>
+            <p class="font-serif-zh text-xs sm:text-sm text-crimson font-medium">
+              连段成篇。请将以下6个乱序段落排成一封完整的商务信函，并在答题卡上写出序号及完整内容。（30分）
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <!-- Timer -->
+            <div class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-800 font-mono text-sm font-bold flex items-center gap-1.5">
+              <span>⏱️</span>
+              <span id="exam-timer">00:00</span>
+            </div>
+            <button onclick="reshuffleCurrentExam()" class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition flex items-center gap-1.5">
+              <span>🔀</span> Trộn lại thứ tự
+            </button>
+            <button onclick="startRandomExam()" class="px-3.5 py-2 rounded-xl bg-ink hover:bg-inkDark text-white text-xs sm:text-sm font-semibold shadow-sm transition flex items-center gap-1.5" title="Chọn ngẫu nhiên một bài khác trong kho">
+              <span>🎲</span> Đổi bài ngẫu nhiên
+            </button>
+            <button onclick="switchView('library')" class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition">
+              Về kho đề
+            </button>
+          </div>
+        </div>
+
+        <!-- Mode Switcher & Settings -->
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div class="inline-flex bg-slate-100 p-1 rounded-xl self-start">
+            <button id="mode-btn-sort" onclick="setExamMode('sort')" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition">
+              Chế độ 1: Sắp xếp nhanh
+            </button>
+            <button id="mode-btn-sheet" onclick="setExamMode('sheet')" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition">
+              Chế độ 2: Thi thử 答题卡 (30分)
+            </button>
+          </div>
+
+          <!-- Settings for Mode 2 -->
+          <div id="mode-sheet-controls" class="hidden flex flex-wrap items-center gap-3 text-xs">
+            <label class="flex items-center gap-2 cursor-pointer bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+              <input id="toggle-role-hints" type="checkbox" checked onchange="renderSheetInputs()" class="rounded text-ink focus:ring-ink" />
+              <span class="font-medium text-slate-700">Hiện gợi ý cấu trúc (标题/称呼...)</span>
+            </label>
+            <div class="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+              <span class="text-slate-600 font-medium">Ngưỡng đúng chữ Hán:</span>
+              <select id="strictness-select" class="bg-transparent font-bold text-ink focus:outline-none">
+                <option value="0.80">80% (Dễ)</option>
+                <option value="0.85" selected>85% (Chuẩn thi)</option>
+                <option value="0.90">90% (Khắt khe)</option>
+                <option value="0.95">95% (Rất cao)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 1: QUICK SORT -->
+      <div id="exam-mode-sort" class="max-w-4xl mx-auto w-full">
+        <div class="exam-sheet rounded-2xl p-5 sm:p-6 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <h3 class="font-bold text-sm sm:text-base text-ink">Kéo thả hoặc bấm mũi tên để xếp đúng thứ tự (1 → 6)</h3>
+            <span class="text-xs text-slate-500">Số khoanh tròn là mã đoạn đề bài</span>
+          </div>
+          <div id="sortable-list" class="space-y-3"></div>
+
+          <div class="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs sm:text-sm text-slate-700">
+              Dãy số thứ tự hiện tại:
+              <span id="sort-current-seq" class="ml-1 font-mono font-bold text-crimson text-base"></span>
+            </div>
+            <button onclick="gradeSortMode()" class="px-6 py-2.5 rounded-xl bg-crimson hover:bg-red-800 text-white text-sm font-bold shadow-sm transition">
+              Nộp bài &amp; Chấm điểm (30分)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 2: FULL EXAM SHEET -->
+      <div id="exam-mode-sheet" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-5 exam-sheet rounded-2xl p-5 space-y-3 h-fit lg:sticky lg:top-24">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+            <h3 class="font-bold text-sm text-ink">Đề bài: 6 đoạn văn xáo trộn (乱序段落)</h3>
+            <span class="text-xs text-slate-500">Tích để đánh dấu đã chép</span>
+          </div>
+          <div id="sheet-source-list" class="space-y-2.5"></div>
+        </div>
+
+        <div class="lg:col-span-7 exam-sheet rounded-2xl p-5 space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+            <div>
+              <h3 class="font-bold text-base text-crimson font-serif-zh">答题卡 · Phiếu làm bài thi (30分)</h3>
+              <p class="text-xs text-slate-500">Gõ lại chính xác chữ Hán theo đúng thứ tự từ Vị trí 1 đến Vị trí 6.</p>
+            </div>
+            <span class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 text-crimson border border-red-200">5分 / vị trí</span>
+          </div>
+
+          <div id="sheet-inputs-list" class="space-y-3.5"></div>
+
+          <div class="p-4 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2.5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <label for="sheet-seq-input" class="text-xs sm:text-sm font-bold text-amber-900">
+                ★ Bắt buộc: Viết lại số thứ tự đã sắp xếp ở cuối bài (写出序号)
+              </label>
+              <div class="flex items-center gap-1" id="quick-seq-buttons"></div>
+            </div>
+            <div class="flex gap-2">
+              <input id="sheet-seq-input" type="text" placeholder="Ví dụ: 3 - 1 - 5 - 2 - 6 - 4" class="flex-1 px-3.5 py-2 rounded-lg border border-amber-300 bg-white font-mono text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400" />
+              <button onclick="clearSeqInput()" class="px-3 py-2 rounded-lg bg-white border border-amber-300 text-xs font-medium text-amber-800 hover:bg-amber-100 transition">Xóa</button>
+            </div>
+          </div>
+
+          <div class="pt-2 flex justify-end">
+            <button onclick="gradeSheetMode()" class="w-full sm:w-auto px-7 py-3 rounded-xl bg-crimson hover:bg-red-800 text-white text-sm font-bold shadow-md transition">
+              Nộp bài &amp; Chấm điểm chi tiết (30分)
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 4: RESULTS & DETAILED GRADING (Kết quả 30 điểm)      -->
+    <!-- ========================================================= -->
+    <section id="view-result" class="hidden space-y-6">
+      <div class="exam-sheet rounded-2xl p-6 border-t-4 border-t-crimson">
+        <div class="flex flex-col md:flex-row items-center justify-between gap-6">
+          <div class="flex items-center gap-5">
+            <div class="w-24 h-24 rounded-2xl bg-red-50 border-2 border-crimson flex flex-col items-center justify-center shrink-0">
+              <span id="res-score" class="text-3xl font-extrabold text-crimson">0</span>
+              <span class="text-xs font-bold text-red-800/80">/ 30 điểm</span>
+            </div>
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span id="res-grade-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold"></span>
+                <span id="res-time" class="text-xs text-slate-500 font-mono"></span>
+              </div>
+              <h2 id="res-title" class="text-lg font-bold text-slate-900"></h2>
+              <p id="res-summary-text" class="text-sm text-slate-600"></p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2.5 w-full md:w-auto justify-end">
+            <button onclick="retryCurrentExam()" class="px-4 py-2.5 rounded-xl bg-ink hover:bg-inkDark text-white text-sm font-semibold transition">
+              Làm lại bài này
+            </button>
+            <button onclick="startRandomExam()" class="px-4 py-2.5 rounded-xl bg-crimson hover:bg-red-800 text-white text-sm font-semibold transition flex items-center gap-1.5">
+              <span>🎲</span> Đổi bài ngẫu nhiên
+            </button>
+            <button onclick="switchView('library')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold transition">
+              Về kho đề
+            </button>
+          </div>
+        </div>
+
+        <div id="res-seq-box" class="mt-5 pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm"></div>
+      </div>
+
+      <div class="space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <h3 class="font-bold text-base text-ink">Phân tích chi tiết từng vị trí (1 – 6)</h3>
+          <div id="res-diff-legend" class="hidden flex flex-wrap items-center gap-3 text-xs">
+            <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-emerald-100 border border-emerald-400 inline-block"></span> Chữ đúng</span>
+            <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-red-100 border border-red-400 inline-block"></span> Chữ sai/thừa</span>
+            <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-100 border border-amber-400 inline-block"></span> Chữ bị thiếu</span>
+          </div>
+        </div>
+        <div id="res-details-list" class="grid grid-cols-1 gap-3.5"></div>
+      </div>
+
+      <div class="exam-sheet rounded-2xl p-6 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div>
+            <h3 class="font-bold text-base text-ink">Đáp án chuẩn định dạng Thư tín Thương mại (标准格式)</h3>
+            <p class="text-xs text-slate-500">标题 căn giữa • 称呼 sát lề trái • 正文 thụt đầu dòng 2 chữ Hán • 落款 &amp; 日期 căn phải</p>
+          </div>
+        </div>
+        <div id="res-standard-letter" class="bg-paper rounded-xl p-6 sm:p-8 border border-slate-200 font-serif-zh text-base leading-loose text-slate-900 space-y-3"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="py-4 text-center text-xs text-slate-400 border-t border-slate-200/70 bg-white/60 mt-8">
+    Hệ thống ôn tập thi Viết Thư tín Thương mại Tiếng Trung (商务汉语信函 · 连段成篇 30分)
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
