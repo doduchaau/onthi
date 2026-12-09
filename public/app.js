@@ -246,8 +246,21 @@ async function pullFromGitHub() {
   }
   try {
     const remote = await fetchGitHubLetters(githubConfig);
+    if (remote.missing && !githubConfig.token) {
+      const staticItems = await loadStaticLettersJson();
+      if (staticItems.length > 0) {
+        letters = staticItems;
+        renderLibrary();
+        showToast(`Đã tải ${letters.length} bài từ bản deploy GitHub Pages (nhập Token nếu muốn đọc/ghi repo riêng tư).`, 'info');
+        return;
+      }
+      showToast('Không đọc được repo (nếu repo ở chế độ Private, hãy bấm "Lưu lên GitHub" để nhập Token).', 'warning');
+      return;
+    }
     letters = remote.items;
-    saveLocalLettersFallback();
+    if (letters.length > 0) {
+      saveLocalLettersFallback();
+    }
     renderLibrary();
     showToast(`Đã tải ${letters.length} bài mới nhất từ GitHub!`, 'success');
   } catch (err) {
@@ -284,60 +297,75 @@ function updateStorageBadge() {
   }
 }
 
+async function loadStaticLettersJson() {
+  for (const candidateUrl of ['./data/letters.json', '../data/letters.json']) {
+    try {
+      const staticRes = await fetch(candidateUrl, { cache: 'no-store' });
+      if (staticRes.ok) {
+        const parsed = await staticRes.json();
+        const items = sanitizeImportedArray(parsed);
+        if (items.length > 0) return items;
+      }
+    } catch {
+      // Try next candidate path
+    }
+  }
+  return [];
+}
+
 async function initStorageAndLoadLetters() {
   githubConfig = loadGitHubConfig();
+  const isGitHubPages = (window.location.hostname || '').endsWith('.github.io');
 
   if (githubConfig && githubConfig.owner && githubConfig.repo) {
     try {
       const remote = await fetchGitHubLetters(githubConfig);
-      letters = remote.items;
-      storageMode = githubConfig.token ? 'github' : 'github-ro';
-      storageEngine = 'github';
-      saveLocalLettersFallback();
+      if (!remote.missing && (remote.items.length > 0 || githubConfig.token)) {
+        letters = remote.items;
+        storageMode = githubConfig.token ? 'github' : 'github-ro';
+        storageEngine = 'github';
+        if (letters.length > 0) {
+          saveLocalLettersFallback();
+        }
+        updateStorageBadge();
+        return;
+      }
+    } catch {
+      // Fallback to static deployed data / local backend below
+    }
+  }
+
+  if (!isGitHubPages) {
+    try {
+      const health = await apiRequest('/api/health');
+      const data = await apiRequest('/api/letters');
+      storageMode = 'api';
+      storageEngine = health.engine || data.engine || 'json';
+      letters = Array.isArray(data.items) ? data.items : [];
+      checkLegacyLocalStorageSync();
       updateStorageBadge();
       return;
     } catch {
-      // Fallback to local backend / static data below
+      // Fallback to static / localStorage below
     }
   }
 
-  try {
-    const health = await apiRequest('/api/health');
-    const data = await apiRequest('/api/letters');
-    storageMode = 'api';
-    storageEngine = health.engine || data.engine || 'json';
-    letters = Array.isArray(data.items) ? data.items : [];
-    checkLegacyLocalStorageSync();
-    updateStorageBadge();
-    return;
-  } catch {
-    let staticItems = [];
-    for (const candidateUrl of ['./data/letters.json', '../data/letters.json']) {
-      try {
-        const staticRes = await fetch(candidateUrl, { cache: 'no-store' });
-        if (staticRes.ok) {
-          const parsed = await staticRes.json();
-          staticItems = sanitizeImportedArray(parsed);
-          if (staticItems.length > 0) break;
-        }
-      } catch {
-        // Try next candidate path
-      }
-    }
+  const staticItems = await loadStaticLettersJson();
+  storageMode = (githubConfig && githubConfig.owner && githubConfig.repo && !githubConfig.token)
+    ? 'github-ro'
+    : 'local';
+  storageEngine = 'localStorage';
 
-    storageMode = 'local';
-    storageEngine = 'localStorage';
-    const localItems = readLegacyLocalLetters();
-    const existingIds = new Set(DEFAULT_LETTERS.map((l) => l.id));
-    const merged = [...DEFAULT_LETTERS];
-    [...localItems, ...staticItems].forEach((item) => {
-      if (item && item.id && !existingIds.has(item.id)) {
-        existingIds.add(item.id);
-        merged.push(item);
-      }
-    });
-    letters = merged;
-  }
+  const localItems = readLegacyLocalLetters();
+  const existingIds = new Set(DEFAULT_LETTERS.map((l) => l.id));
+  const merged = [...DEFAULT_LETTERS];
+  [...localItems, ...staticItems].forEach((item) => {
+    if (item && item.id && !existingIds.has(item.id)) {
+      existingIds.add(item.id);
+      merged.push(item);
+    }
+  });
+  letters = merged;
 
   updateStorageBadge();
 }
