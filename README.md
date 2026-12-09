@@ -13,7 +13,7 @@
 - **Thêm & Tự động tách 6 đoạn**:
   - Dán nguyên văn bức thư từ giáo trình, tự động nhận diện cấu trúc `标题 (1) – 称呼 (1) – 正文 (3) – 落款与日期 (1)` (hoặc bỏ `标题` để dành 4 đoạn cho `正文`) và tách thành đúng 6 đoạn mà không làm thay đổi nội dung gốc.
 - **Phòng Thi (30分 = 5分 × 6)**:
-  - **Chế độ 1 — Sắp xếp nhanh**: Kéo thả hoặc bấm nút lên/xuống sắp xếp 6 đoạn xáo trộn, tính giờ và chấm điểm theo từng vị trí.
+  - **Chế độ 1 — Sắp xếp nhanh**: Điền số thứ tự (1–6) vào ô trống bên cạnh từng đoạn (các đoạn giữ nguyên vị trí, không tự nhảy), tính giờ và chấm điểm theo từng vị trí.
   - **Chế độ 2 — Thi thử 答题卡**: Nhìn đề xáo trộn bên trái, tích đánh dấu đoạn đã chép, gõ lại chữ Hán theo 6 vị trí và nhập dãy số thứ tự (`写出序号`), chấm điểm tự động bằng thuật toán **LCS Character Diff** tô màu từng chữ đúng/sai/thiếu.
   - Hiển thị **Đáp án chuẩn định dạng Thư tín Thương mại (标准格式)** sau khi nộp bài.
 

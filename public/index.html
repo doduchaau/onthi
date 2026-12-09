@@ -330,19 +330,27 @@
       <div id="exam-mode-sort" class="max-w-4xl mx-auto w-full">
         <div class="exam-sheet rounded-2xl p-5 sm:p-6 space-y-4">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <h3 class="font-bold text-sm sm:text-base text-ink">Kéo thả hoặc bấm mũi tên để xếp đúng thứ tự (1 → 6)</h3>
-            <span class="text-xs text-slate-500">Số khoanh tròn là mã đoạn đề bài</span>
+            <h3 class="font-bold text-sm sm:text-base text-ink">Điền số thứ tự (1 → 6) vào ô trống cho từng đoạn</h3>
+            <span id="sort-filled-status" class="text-xs font-semibold text-slate-500">Đã điền: 0 / 6</span>
           </div>
           <div id="sortable-list" class="space-y-3"></div>
 
           <div class="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="text-xs sm:text-sm text-slate-700">
-              Dãy số thứ tự hiện tại:
-              <span id="sort-current-seq" class="ml-1 font-mono font-bold text-crimson text-base"></span>
+            <div class="space-y-0.5">
+              <div class="text-xs sm:text-sm text-slate-700">
+                Thứ tự đã xếp (1 → 6):
+                <span id="sort-current-seq" class="ml-1 font-mono font-bold text-crimson text-base"></span>
+              </div>
+              <p id="sort-duplicate-warning" class="hidden text-xs font-semibold text-crimson"></p>
             </div>
-            <button onclick="gradeSortMode()" class="px-6 py-2.5 rounded-xl bg-crimson hover:bg-red-800 text-white text-sm font-bold shadow-sm transition">
-              Nộp bài &amp; Chấm điểm (30分)
-            </button>
+            <div class="flex items-center gap-2">
+              <button onclick="clearSortRanks()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold transition">
+                Xóa số đã điền
+              </button>
+              <button onclick="gradeSortMode()" class="px-6 py-2.5 rounded-xl bg-crimson hover:bg-red-800 text-white text-sm font-bold shadow-sm transition">
+                Nộp bài &amp; Chấm điểm (30分)
+              </button>
+            </div>
           </div>
         </div>
       </div>

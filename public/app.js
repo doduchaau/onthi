@@ -25,7 +25,7 @@ let editingLetterId = null; // null = create mode, string = edit mode
 let examMode = 'sort'; // 'sort' | 'sheet'
 let shuffledItems = [];
 let sortOrder = [];
-let draggedIndex = null;
+let sortUserRanks = [null, null, null, null, null, null];
 
 let timerInterval = null;
 let elapsedSeconds = 0;
@@ -1404,6 +1404,7 @@ function startExam(letterId) {
 
   shuffledItems = shuffled;
   sortOrder = [...shuffledItems];
+  sortUserRanks = [null, null, null, null, null, null];
 
   document.getElementById('exam-category-badge').textContent = currentLetter.category || 'Giáo trình';
   document.getElementById('exam-title').textContent = currentLetter.title;
@@ -1486,81 +1487,143 @@ function setExamMode(mode) {
 
 function renderSortableList() {
   const container = document.getElementById('sortable-list');
-  container.innerHTML = sortOrder.map((item, pos) => `
+  container.innerHTML = sortOrder.map((item, pos) => {
+    const currentRank = sortUserRanks[pos];
+    return `
     <div
-      draggable="true"
       data-pos="${pos}"
-      ondragstart="handleDragStart(event, ${pos})"
-      ondragover="handleDragOver(event)"
-      ondragleave="handleDragLeave(event)"
-      ondrop="handleDrop(event, ${pos})"
-      ondragend="handleDragEnd(event)"
-      class="sort-card group flex items-center gap-3 p-3.5 sm:p-4 rounded-xl bg-white border border-slate-200 hover:border-ink/40 shadow-sm transition cursor-grab active:cursor-grabbing"
+      class="sort-card flex items-center gap-3 p-3.5 sm:p-4 rounded-xl bg-white border border-slate-200 hover:border-ink/40 shadow-sm transition"
     >
       <div class="flex flex-col items-center gap-1 shrink-0">
-        <span class="text-[10px] font-semibold text-slate-400 uppercase">Vị trí</span>
+        <span class="text-[10px] font-semibold text-slate-400 uppercase">Đoạn</span>
         <span class="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center border border-slate-200">${pos + 1}</span>
-      </div>
-
-      <div class="w-9 h-9 rounded-full bg-red-50 text-crimson border border-red-200 font-bold text-sm flex items-center justify-center shrink-0" title="Mã đoạn gốc đề bài">
-        ${item.displayNum}
       </div>
 
       <div class="flex-1 min-w-0 font-zh text-sm sm:text-base text-slate-800 leading-relaxed break-words">
         ${escapeHtml(item.text).replace(/\n/g, '<br/>')}
       </div>
 
-      <div class="flex flex-col gap-1.5 shrink-0">
-        <button onclick="moveSortItem(${pos}, -1)" ${pos === 0 ? 'disabled' : ''} class="p-2.5 rounded-lg border border-slate-200 hover:bg-slate-100 active:bg-slate-200 disabled:opacity-30 transition" title="Lên" aria-label="Di chuyển lên">
-          <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 15l7-7 7 7"/></svg>
-        </button>
-        <button onclick="moveSortItem(${pos}, 1)" ${pos === 5 ? 'disabled' : ''} class="p-2.5 rounded-lg border border-slate-200 hover:bg-slate-100 active:bg-slate-200 disabled:opacity-30 transition" title="Xuống" aria-label="Di chuyển xuống">
-          <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"/></svg>
-        </button>
+      <div class="flex flex-col items-center gap-1 shrink-0">
+        <label for="sort-pos-input-${pos}" class="text-[10px] font-semibold text-slate-500 whitespace-nowrap">Thứ tự</label>
+        <input
+          id="sort-pos-input-${pos}"
+          type="text"
+          inputmode="numeric"
+          value="${currentRank !== null ? currentRank : ''}"
+          placeholder="1-6"
+          onfocus="this.select()"
+          onclick="this.select()"
+          oninput="handleSortPositionInput(${pos}, this)"
+          onkeydown="handleSortPositionKeydown(event, this)"
+          aria-label="Điền số thứ tự từ 1 đến 6 cho đoạn ${pos + 1}"
+          title="Điền số thứ tự từ 1 đến 6"
+          class="w-12 h-11 text-center rounded-xl border-2 border-slate-200 bg-white focus:border-ink focus:ring-2 focus:ring-ink/20 font-mono font-bold text-base text-ink placeholder:text-slate-300 placeholder:font-normal placeholder:text-xs focus:outline-none transition"
+        />
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 
-  document.getElementById('sort-current-seq').textContent = sortOrder.map((i) => i.displayNum).join(' - ');
+  updateSortRanksStatus();
 }
 
-function moveSortItem(pos, delta) {
-  const target = pos + delta;
-  if (target < 0 || target >= sortOrder.length) return;
-  [sortOrder[pos], sortOrder[target]] = [sortOrder[target], sortOrder[pos]];
-  renderSortableList();
+function updateSortRanksStatus() {
+  const counts = {};
+  sortUserRanks.forEach((rank) => {
+    if (rank !== null) {
+      counts[rank] = (counts[rank] || 0) + 1;
+    }
+  });
+
+  const duplicateRanks = Object.keys(counts)
+    .filter((k) => counts[k] > 1)
+    .map(Number)
+    .sort((a, b) => a - b);
+
+  sortUserRanks.forEach((rank, idx) => {
+    const inputEl = document.getElementById(`sort-pos-input-${idx}`);
+    if (!inputEl) return;
+    inputEl.classList.remove(
+      'border-slate-200', 'bg-white', 'text-ink',
+      'border-ink', 'bg-blue-50/40',
+      'border-crimson', 'bg-red-50/60', 'text-crimson'
+    );
+    if (rank === null) {
+      inputEl.classList.add('border-slate-200', 'bg-white', 'text-ink');
+    } else if (counts[rank] > 1) {
+      inputEl.classList.add('border-crimson', 'bg-red-50/60', 'text-crimson');
+    } else {
+      inputEl.classList.add('border-ink', 'bg-blue-50/40', 'text-ink');
+    }
+  });
+
+  const filledCount = sortUserRanks.filter((r) => r !== null).length;
+  const filledStatusEl = document.getElementById('sort-filled-status');
+  if (filledStatusEl) {
+    filledStatusEl.textContent = `Đã điền: ${filledCount} / 6`;
+  }
+
+  const seqParts = [];
+  for (let targetRank = 1; targetRank <= 6; targetRank++) {
+    const matchingIndexes = [];
+    sortUserRanks.forEach((r, idx) => {
+      if (r === targetRank) matchingIndexes.push(idx);
+    });
+    if (matchingIndexes.length === 1) {
+      seqParts.push(String(sortOrder[matchingIndexes[0]].displayNum));
+    } else if (matchingIndexes.length > 1) {
+      seqParts.push('?');
+    } else {
+      seqParts.push('_');
+    }
+  }
+
+  const seqEl = document.getElementById('sort-current-seq');
+  if (seqEl) {
+    seqEl.textContent = seqParts.join(' - ');
+  }
+
+  const dupWarnEl = document.getElementById('sort-duplicate-warning');
+  if (dupWarnEl) {
+    if (duplicateRanks.length > 0) {
+      dupWarnEl.textContent = `Đang trùng số thứ tự: ${duplicateRanks.join(', ')}`;
+      dupWarnEl.classList.remove('hidden');
+    } else {
+      dupWarnEl.textContent = '';
+      dupWarnEl.classList.add('hidden');
+    }
+  }
 }
 
-function handleDragStart(event, pos) {
-  draggedIndex = pos;
-  event.dataTransfer.effectAllowed = 'move';
-  event.currentTarget.classList.add('dragging');
+function handleSortPositionInput(cardIdx, inputEl) {
+  const digits = String(inputEl.value || '').replace(/[^1-6]/g, '');
+  if (!digits) {
+    inputEl.value = '';
+    sortUserRanks[cardIdx] = null;
+    updateSortRanksStatus();
+    return;
+  }
+
+  const nextRank = Number(digits.slice(-1));
+  inputEl.value = String(nextRank);
+  sortUserRanks[cardIdx] = nextRank;
+  updateSortRanksStatus();
 }
 
-function handleDragOver(event) {
-  event.preventDefault();
-  event.dataTransfer.dropEffect = 'move';
-  event.currentTarget.classList.add('drag-over');
+function handleSortPositionKeydown(event, inputEl) {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    inputEl.blur();
+  }
 }
 
-function handleDragLeave(event) {
-  event.currentTarget.classList.remove('drag-over');
-}
-
-function handleDrop(event, targetPos) {
-  event.preventDefault();
-  event.currentTarget.classList.remove('drag-over');
-  if (draggedIndex === null || draggedIndex === targetPos) return;
-  const moved = sortOrder.splice(draggedIndex, 1)[0];
-  sortOrder.splice(targetPos, 0, moved);
-  draggedIndex = null;
-  renderSortableList();
-}
-
-function handleDragEnd(event) {
-  event.currentTarget.classList.remove('dragging');
-  document.querySelectorAll('.sort-card').forEach((el) => el.classList.remove('drag-over'));
-  draggedIndex = null;
+function clearSortRanks() {
+  sortUserRanks = [null, null, null, null, null, null];
+  for (let i = 0; i < 6; i++) {
+    const inputEl = document.getElementById(`sort-pos-input-${i}`);
+    if (inputEl) inputEl.value = '';
+  }
+  updateSortRanksStatus();
 }
 
 function renderSheetSourceList() {
@@ -1732,12 +1795,40 @@ function computeCharDiff(expectedRaw, actualRaw) {
 }
 
 function gradeSortMode() {
+  const firstEmptyIdx = sortUserRanks.findIndex((r) => r === null);
+  if (firstEmptyIdx !== -1) {
+    showToast('Vui lòng điền đủ số thứ tự (1–6) cho cả 6 đoạn trước khi nộp bài!', 'warning');
+    document.getElementById(`sort-pos-input-${firstEmptyIdx}`)?.focus();
+    return;
+  }
+
+  const seen = new Set();
+  let firstDupIdx = -1;
+  sortUserRanks.forEach((rank, idx) => {
+    if (seen.has(rank) && firstDupIdx === -1) {
+      firstDupIdx = idx;
+    }
+    seen.add(rank);
+  });
+  if (seen.size !== 6) {
+    showToast('Các số thứ tự từ 1 đến 6 không được trùng nhau. Vui lòng kiểm tra lại!', 'warning');
+    if (firstDupIdx !== -1) {
+      document.getElementById(`sort-pos-input-${firstDupIdx}`)?.focus();
+    }
+    return;
+  }
+
   stopTimer();
   const correctSeq = getCorrectSequenceNumbers();
-  const userSeq = sortOrder.map((i) => i.displayNum);
+  const arrangedItems = [];
+  for (let pos = 0; pos < 6; pos++) {
+    const cardIdx = sortUserRanks.indexOf(pos + 1);
+    arrangedItems.push(sortOrder[cardIdx]);
+  }
 
+  const userSeq = arrangedItems.map((i) => i.displayNum);
   let totalScore = 0;
-  const details = sortOrder.map((item, pos) => {
+  const details = arrangedItems.map((item, pos) => {
     const isCorrectPos = item.correctIndex === pos;
     const points = isCorrectPos ? 5 : 0;
     totalScore += points;
