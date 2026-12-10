@@ -6,6 +6,34 @@ const path = require('node:path');
 const VALID_ROLES = ['标题', '称呼', '正文', '祝颂语', '落款', '日期', '落款与日期'];
 
 /**
+ * Normalizes raw curriculum text into clean non-empty lines joined by `\n`.
+ */
+function normalizeRawText(raw) {
+  return String(raw || '')
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * Derives rawText from legacy segments array when rawText is absent.
+ */
+function extractRawTextFromPayload(payload) {
+  if (payload && typeof payload.rawText === 'string' && payload.rawText.trim()) {
+    return normalizeRawText(payload.rawText);
+  }
+  if (payload && Array.isArray(payload.segments) && payload.segments.length > 0) {
+    const joined = payload.segments
+      .map((seg) => (seg && typeof seg.text === 'string' ? seg.text.trim() : ''))
+      .filter(Boolean)
+      .join('\n');
+    return normalizeRawText(joined);
+  }
+  return '';
+}
+
+/**
  * Validates and normalizes a letter payload.
  * Throws an Error with `statusCode = 400` if invalid.
  */
@@ -27,24 +55,35 @@ function normalizeLetterInput(payload) {
     ? payload.category.trim()
     : 'Tự thêm (Giáo trình)';
 
-  if (!Array.isArray(payload.segments) || payload.segments.length !== 6) {
-    const err = new Error('Mỗi bài thư tín phải có đúng 6 đoạn.');
+  const rawText = extractRawTextFromPayload(payload);
+  if (!rawText) {
+    const err = new Error('Nội dung giáo trình không được để trống.');
     err.statusCode = 400;
     throw err;
   }
 
-  const segments = payload.segments.map((seg, idx) => {
-    const text = seg && typeof seg.text === 'string' ? seg.text.trim() : '';
-    if (!text) {
-      const err = new Error(`Đoạn ${idx + 1} không được để trống.`);
-      err.statusCode = 400;
-      throw err;
-    }
-    const role = seg && VALID_ROLES.includes(seg.role) ? seg.role : '正文';
-    return { role, text };
-  });
+  if (rawText.replace(/\s+/g, '').length < 12) {
+    const err = new Error('Nội dung giáo trình quá ngắn để luyện tập (tối thiểu 12 ký tự).');
+    err.statusCode = 400;
+    throw err;
+  }
 
-  return { title, category, segments };
+  return { title, category, rawText };
+}
+
+function hydrateJsonRecord(item) {
+  if (!item || typeof item !== 'object') return null;
+  const rawText = extractRawTextFromPayload(item);
+  if (!item.title || !rawText) return null;
+  return {
+    id: item.id,
+    title: String(item.title).trim(),
+    category: item.category || 'Tự thêm (Giáo trình)',
+    rawText,
+    createdAt: item.createdAt || '',
+    updatedAt: item.updatedAt || '',
+    isCustom: true
+  };
 }
 
 /**
@@ -74,11 +113,34 @@ function createDatabase(options = {}) {
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
         category TEXT NOT NULL,
-        segments_json TEXT NOT NULL,
+        raw_text TEXT NOT NULL DEFAULT '',
+        segments_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
     `);
+
+    const cols = db.prepare('PRAGMA table_info(letters)').all();
+    if (!cols.some((col) => col.name === 'raw_text')) {
+      db.exec("ALTER TABLE letters ADD COLUMN raw_text TEXT NOT NULL DEFAULT ''");
+    }
+
+    // Backfill raw_text for any legacy SQLite rows that only had segments_json
+    const legacyRows = db.prepare("SELECT id, segments_json FROM letters WHERE raw_text = '' OR raw_text IS NULL").all();
+    if (legacyRows.length > 0) {
+      const updateRawStmt = db.prepare('UPDATE letters SET raw_text = ? WHERE id = ?');
+      legacyRows.forEach((row) => {
+        try {
+          const parsedSegs = JSON.parse(row.segments_json || '[]');
+          const derived = extractRawTextFromPayload({ segments: parsedSegs });
+          if (derived) {
+            updateRawStmt.run(derived, row.id);
+          }
+        } catch {
+          // Ignore malformed legacy row
+        }
+      });
+    }
 
     const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM letters').get();
     const seedJsonPath = options.jsonPath || path.join(dataDir, 'letters.json');
@@ -87,8 +149,8 @@ function createDatabase(options = {}) {
         const seedRaw = JSON.parse(fs.readFileSync(seedJsonPath, 'utf8'));
         if (Array.isArray(seedRaw) && seedRaw.length > 0) {
           const seedStmt = db.prepare(`
-            INSERT OR IGNORE INTO letters (id, title, category, segments_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT OR IGNORE INTO letters (id, title, category, raw_text, segments_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, '[]', ?, ?)
           `);
           seedRaw.forEach((item, idx) => {
             try {
@@ -101,7 +163,7 @@ function createDatabase(options = {}) {
                 id,
                 normalized.title,
                 normalized.category,
-                JSON.stringify(normalized.segments),
+                normalized.rawText,
                 item.createdAt || now,
                 item.updatedAt || now
               );
@@ -117,11 +179,19 @@ function createDatabase(options = {}) {
 
     const mapRow = (row) => {
       if (!row) return null;
+      let rawText = row.raw_text || '';
+      if (!rawText && row.segments_json) {
+        try {
+          rawText = extractRawTextFromPayload({ segments: JSON.parse(row.segments_json) });
+        } catch {
+          rawText = '';
+        }
+      }
       return {
         id: row.id,
         title: row.title,
         category: row.category,
-        segments: JSON.parse(row.segments_json),
+        rawText,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         isCustom: true
@@ -134,14 +204,14 @@ function createDatabase(options = {}) {
 
       listLetters() {
         const rows = db.prepare(
-          'SELECT id, title, category, segments_json, created_at, updated_at FROM letters ORDER BY updated_at DESC, created_at DESC'
+          'SELECT id, title, category, raw_text, segments_json, created_at, updated_at FROM letters ORDER BY updated_at DESC, created_at DESC'
         ).all();
         return rows.map(mapRow);
       },
 
       getLetter(id) {
         const row = db.prepare(
-          'SELECT id, title, category, segments_json, created_at, updated_at FROM letters WHERE id = ?'
+          'SELECT id, title, category, raw_text, segments_json, created_at, updated_at FROM letters WHERE id = ?'
         ).get(id);
         return mapRow(row);
       },
@@ -157,9 +227,9 @@ function createDatabase(options = {}) {
         }
 
         db.prepare(`
-          INSERT INTO letters (id, title, category, segments_json, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `).run(id, normalized.title, normalized.category, JSON.stringify(normalized.segments), now, now);
+          INSERT INTO letters (id, title, category, raw_text, segments_json, created_at, updated_at)
+          VALUES (?, ?, ?, ?, '[]', ?, ?)
+        `).run(id, normalized.title, normalized.category, normalized.rawText, now, now);
 
         return this.getLetter(id);
       },
@@ -173,9 +243,9 @@ function createDatabase(options = {}) {
 
         db.prepare(`
           UPDATE letters
-          SET title = ?, category = ?, segments_json = ?, updated_at = ?
+          SET title = ?, category = ?, raw_text = ?, updated_at = ?
           WHERE id = ?
-        `).run(normalized.title, normalized.category, JSON.stringify(normalized.segments), now, id);
+        `).run(normalized.title, normalized.category, normalized.rawText, now, id);
 
         return this.getLetter(id);
       },
@@ -195,8 +265,8 @@ function createDatabase(options = {}) {
         const inserted = [];
         const skipped = [];
         const insertStmt = db.prepare(`
-          INSERT INTO letters (id, title, category, segments_json, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT INTO letters (id, title, category, raw_text, segments_json, created_at, updated_at)
+          VALUES (?, ?, ?, ?, '[]', ?, ?)
         `);
 
         items.forEach((item, idx) => {
@@ -208,7 +278,7 @@ function createDatabase(options = {}) {
               ? candidateId
               : `imported-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
 
-            insertStmt.run(id, normalized.title, normalized.category, JSON.stringify(normalized.segments), now, now);
+            insertStmt.run(id, normalized.title, normalized.category, normalized.rawText, now, now);
             inserted.push(this.getLetter(id));
           } catch (e) {
             skipped.push({ index: idx, reason: e.message });
@@ -234,7 +304,7 @@ function createDatabase(options = {}) {
     try {
       const raw = fs.readFileSync(jsonPath, 'utf8');
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      return Array.isArray(parsed) ? parsed.map(hydrateJsonRecord).filter(Boolean) : [];
     } catch {
       return [];
     }
@@ -269,7 +339,7 @@ function createDatabase(options = {}) {
         id,
         title: normalized.title,
         category: normalized.category,
-        segments: normalized.segments,
+        rawText: normalized.rawText,
         createdAt: now,
         updatedAt: now,
         isCustom: true
@@ -289,7 +359,7 @@ function createDatabase(options = {}) {
         ...rows[idx],
         title: normalized.title,
         category: normalized.category,
-        segments: normalized.segments,
+        rawText: normalized.rawText,
         updatedAt: new Date().toISOString()
       };
       rows[idx] = updated;
@@ -330,7 +400,7 @@ function createDatabase(options = {}) {
             id,
             title: normalized.title,
             category: normalized.category,
-            segments: normalized.segments,
+            rawText: normalized.rawText,
             createdAt: now,
             updatedAt: now,
             isCustom: true
@@ -352,6 +422,8 @@ function createDatabase(options = {}) {
 
 module.exports = {
   VALID_ROLES,
+  normalizeRawText,
+  extractRawTextFromPayload,
   normalizeLetterInput,
   createDatabase
 };

@@ -89,6 +89,12 @@
     return parts.map((p) => p.trim()).filter(Boolean);
   }
 
+  function splitClauses(text) {
+    const parts = String(text || '').trim().match(/[^，,；;。！？!?]+[，,；;。！？!?]?/g);
+    if (!parts) return [String(text || '').trim()].filter(Boolean);
+    return parts.map((p) => p.trim()).filter(Boolean);
+  }
+
   function splitBalanced(text) {
     const sentences = splitSentences(text);
     if (sentences.length >= 2) {
@@ -123,13 +129,11 @@
     const sentences = splitSentences(text);
     if (sentences.length < 2) return splitBalanced(text);
 
-    // Prefer splitting after introductory/acknowledgment sentences (~25%-55% of block)
     let splitIdx = 1;
     for (let i = 0; i < sentences.length - 1; i++) {
       const s = sentences[i];
       const prefixLen = sentences.slice(0, i + 1).join('').length;
       if (i === 0 && /(?:您好|收悉|来函|获悉|告知|今已收到)/.test(s) && sentences.length >= 3) {
-        // If second sentence is still part of the initial greeting/fact, keep them together
         if (prefixLen < text.length * 0.28 && /(?:没有任何责任|感兴趣|打算|情况)/.test(sentences[i + 1])) {
           splitIdx = i + 2;
           break;
@@ -267,7 +271,6 @@
   function mergeBlocksDownToTarget(initialBlocks, targetCount) {
     const blocks = initialBlocks.map((b) => ({ ...b }));
 
-    // Pass 1: attach a colon lead-in line directly onto the list/spec block below it
     for (let i = 0; i < blocks.length - 1 && blocks.length > targetCount; i++) {
       if (LEAD_IN_COLON_RE.test(blocks[i].text) && blocks[i + 1].isBlock) {
         blocks.splice(i, 2, {
@@ -278,7 +281,6 @@
       }
     }
 
-    // Pass 2: if first line is a very short preamble without greeting/ack, attach to second non-list block
     if (
       blocks.length >= targetCount + 2 &&
       blocks[0].text.length < 25 &&
@@ -291,7 +293,6 @@
       });
     }
 
-    // Pass 2b: if the trailing line is a tiny closing postscript (<= 12 chars) right after another closing sentence, group them
     if (
       blocks.length > targetCount &&
       blocks.length >= 3 &&
@@ -306,7 +307,6 @@
       };
     }
 
-    // Pass 3: keep opening (index 0) and closing (last index) intact, merge middle blocks
     while (blocks.length > targetCount) {
       if (blocks.length <= 2) break;
       let mergeIdx = 1;
@@ -405,15 +405,17 @@
     return bodyParts;
   }
 
-  function splitLetterIntoSixSegments(rawText) {
+  /**
+   * Parses raw letter text into structural components without discarding any lines.
+   */
+  function parseLetterStructure(rawText) {
     const lines = String(rawText || '')
       .split(/\r?\n+/)
       .map((line) => line.trim())
       .filter(Boolean);
 
-    if (lines.length === 0) return [];
+    if (lines.length === 0) return null;
 
-    // 1. Identify optional 标题 and 称呼 at the top
     let bodyStart = 0;
     let titleLine = null;
     let greetingLine = null;
@@ -437,7 +439,6 @@
       }
     }
 
-    // 2. Identify 落款与日期 (or standalone 落款 / 日期) at the bottom
     let bodyEnd = lines.length;
     let dateLine = null;
     let signLine = null;
@@ -454,6 +455,21 @@
       bodyEnd--;
     }
 
+    return {
+      titleLine,
+      greetingLine,
+      signLine,
+      dateLine,
+      bodyLines: lines.slice(bodyStart, bodyEnd)
+    };
+  }
+
+  function splitLetterIntoSixSegments(rawText) {
+    const parsed = parseLetterStructure(rawText);
+    if (!parsed) return [];
+
+    const { titleLine, greetingLine, signLine, dateLine, bodyLines } = parsed;
+
     let closingSegment = null;
     if (signLine && dateLine) {
       closingSegment = { role: '落款与日期', text: `${signLine}\n${dateLine}` };
@@ -463,12 +479,10 @@
       closingSegment = { role: '日期', text: dateLine };
     }
 
-    // 3. Split 正文 into 3 segments (when 标题 exists) or 4 segments (when 标题 is omitted)
     const headerCount = (titleLine ? 1 : 0) + (greetingLine ? 1 : 0);
     const footerCount = closingSegment ? 1 : 0;
     const targetBodyCount = Math.max(1, 6 - headerCount - footerCount);
 
-    const bodyLines = lines.slice(bodyStart, bodyEnd);
     const bodyTexts = splitBodyIntoTargetSegments(bodyLines, targetBodyCount);
 
     const segments = [];
@@ -482,6 +496,231 @@
     return segments.slice(0, 6);
   }
 
+  /**
+   * Builds granular units for random body partitioning according to difficulty.
+   */
+  function buildRandomBodyUnits(coreLines, targetCount, mode) {
+    const atomic = groupAtomicBlocks(coreLines);
+    const units = [];
+
+    atomic.forEach((block) => {
+      if (!block.isBlock) {
+        const sentences = splitSentences(block.text);
+        if (mode === 'hard') {
+          sentences.forEach((s, sIdx) => {
+            const clauses = splitClauses(s);
+            if (clauses.length >= 2) {
+              clauses.forEach((c, cIdx) => {
+                units.push({
+                  text: c,
+                  joinWith: cIdx === 0 && sIdx > 0 ? '\n' : ''
+                });
+              });
+            } else {
+              units.push({ text: s, joinWith: sIdx === 0 ? '\n' : '' });
+            }
+          });
+        } else {
+          sentences.forEach((s, sIdx) => {
+            units.push({ text: s, joinWith: sIdx === 0 ? '\n' : '' });
+          });
+        }
+      } else if (mode === 'hard') {
+        const subLines = block.text.split('\n').map((l) => l.trim()).filter(Boolean);
+        subLines.forEach((line) => {
+          units.push({ text: line, joinWith: '\n' });
+        });
+      } else {
+        units.push({ text: block.text, joinWith: '\n' });
+      }
+    });
+
+    // Ensure at least targetCount units exist by splitting longest units when needed
+    let guard = 0;
+    while (units.length < targetCount && guard < 20) {
+      guard++;
+      let maxIdx = -1;
+      let maxLen = 0;
+      units.forEach((u, idx) => {
+        if (u.text.length > maxLen) {
+          maxLen = u.text.length;
+          maxIdx = idx;
+        }
+      });
+      if (maxIdx === -1 || units[maxIdx].text.length < 4) break;
+      const [left, right] = splitBalanced(units[maxIdx].text);
+      if (!left || !right) break;
+      units.splice(
+        maxIdx,
+        1,
+        { text: left, joinWith: units[maxIdx].joinWith },
+        { text: right, joinWith: '' }
+      );
+    }
+
+    return units;
+  }
+
+  function joinUnitSlice(slice) {
+    if (!slice || slice.length === 0) return '';
+    let out = slice[0].text;
+    for (let i = 1; i < slice.length; i++) {
+      const sep = slice[i].joinWith !== undefined ? slice[i].joinWith : '\n';
+      out += sep + slice[i].text;
+    }
+    return out.trim();
+  }
+
+  function randomPartitionUnits(units, targetCount, rng) {
+    if (units.length <= targetCount) {
+      return units.map((u) => u.text);
+    }
+
+    const n = units.length;
+    const minSegLen = 6;
+    let bestCandidates = [];
+
+    // Sample valid random cut combinations and prefer balanced cuts without tiny stubs
+    for (let attempt = 0; attempt < 36; attempt++) {
+      const cutPool = [];
+      for (let i = 1; i < n; i++) cutPool.push(i);
+      for (let i = cutPool.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [cutPool[i], cutPool[j]] = [cutPool[j], cutPool[i]];
+      }
+      const cuts = cutPool.slice(0, targetCount - 1).sort((a, b) => a - b);
+
+      const parts = [];
+      let prev = 0;
+      cuts.forEach((c) => {
+        parts.push(joinUnitSlice(units.slice(prev, c)));
+        prev = c;
+      });
+      parts.push(joinUnitSlice(units.slice(prev)));
+
+      if (parts.every((p) => p.length >= minSegLen)) {
+        bestCandidates.push(parts);
+      }
+    }
+
+    if (bestCandidates.length > 0) {
+      return bestCandidates[Math.floor(rng() * bestCandidates.length)];
+    }
+
+    // Fallback: balanced sequential grouping with slight random jitter
+    const parts = [];
+    let cursor = 0;
+    for (let k = 0; k < targetCount; k++) {
+      const remainingParts = targetCount - k;
+      const remainingUnits = n - cursor;
+      if (remainingParts === 1) {
+        parts.push(joinUnitSlice(units.slice(cursor)));
+        break;
+      }
+      const maxTake = remainingUnits - (remainingParts - 1);
+      const idealTake = Math.max(1, Math.round(remainingUnits / remainingParts));
+      const minTake = Math.max(1, idealTake - 1);
+      const upperTake = Math.min(maxTake, idealTake + 1);
+      const take = minTake + Math.floor(rng() * (upperTake - minTake + 1));
+      parts.push(joinUnitSlice(units.slice(cursor, cursor + take)));
+      cursor += take;
+    }
+    return parts;
+  }
+
+  /**
+   * Strips colons (`:` and `：`) cleanly for Hard difficulty mode.
+   */
+  function stripColons(text) {
+    return String(text || '')
+      .split(/\r?\n/)
+      .map((line) => line
+        .replace(/\s*[：:]\s*$/g, '')
+        .replace(/\s*[：:]\s*/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+      )
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  /**
+   * Splits a letter into 6 segments according to difficulty (`easy` | `medium` | `hard`).
+   * Returns `{ examSegments, standardSegments }`.
+   */
+  function splitLetterByDifficulty(rawText, difficulty = 'medium', rng = Math.random) {
+    const mode = ['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'medium';
+
+    if (mode === 'easy') {
+      const standardSegments = splitLetterIntoSixSegments(rawText);
+      return {
+        examSegments: standardSegments.map((s) => ({ ...s })),
+        standardSegments
+      };
+    }
+
+    const parsed = parseLetterStructure(rawText);
+    if (!parsed) {
+      return { examSegments: [], standardSegments: [] };
+    }
+
+    const { titleLine, greetingLine, signLine, dateLine, bodyLines } = parsed;
+    const { coreLines, wishSuffix } = extractTrailingWish(bodyLines);
+
+    // Decide footer structure (1 segment combined vs 2 segments split) randomly when both exist
+    let footerSegments = [];
+    if (signLine && dateLine) {
+      const canSplitFooter = coreLines.length >= 2;
+      const splitFooter = canSplitFooter && rng() < 0.5;
+      if (splitFooter) {
+        footerSegments = [
+          { role: '落款', text: signLine },
+          { role: '日期', text: dateLine }
+        ];
+      } else {
+        footerSegments = [{ role: '落款与日期', text: `${signLine}\n${dateLine}` }];
+      }
+    } else if (signLine) {
+      footerSegments = [{ role: '落款', text: signLine }];
+    } else if (dateLine) {
+      footerSegments = [{ role: '日期', text: dateLine }];
+    }
+
+    const headerCount = (titleLine ? 1 : 0) + (greetingLine ? 1 : 0);
+    const footerCount = footerSegments.length;
+    const targetBodyCount = Math.max(1, 6 - headerCount - footerCount);
+
+    const units = buildRandomBodyUnits(coreLines, targetBodyCount, mode);
+    const bodyParts = randomPartitionUnits(units, targetBodyCount, rng);
+
+    if (wishSuffix && bodyParts.length > 0) {
+      bodyParts[bodyParts.length - 1] = `${bodyParts[bodyParts.length - 1]}\n${wishSuffix}`;
+    } else if (wishSuffix) {
+      bodyParts.push(wishSuffix);
+    }
+
+    const standardSegments = [];
+    if (titleLine) standardSegments.push({ role: '标题', text: titleLine });
+    if (greetingLine) standardSegments.push({ role: '称呼', text: greetingLine });
+    bodyParts.forEach((text) => {
+      if (text) standardSegments.push({ role: '正文', text });
+    });
+    footerSegments.forEach((seg) => standardSegments.push(seg));
+
+    const normalizedStandard = standardSegments.slice(0, 6);
+    const examSegments = mode === 'hard'
+      ? normalizedStandard.map((seg) => ({
+          role: seg.role,
+          text: stripColons(seg.text) || seg.text
+        }))
+      : normalizedStandard.map((seg) => ({ ...seg }));
+
+    return {
+      examSegments,
+      standardSegments: normalizedStandard
+    };
+  }
+
   return {
     isDateLine,
     isWishSalutationLine,
@@ -490,6 +729,8 @@
     isSignOffLine,
     detectSegmentRole,
     splitSentences,
-    splitLetterIntoSixSegments
+    splitLetterIntoSixSegments,
+    stripColons,
+    splitLetterByDifficulty
   };
 }));

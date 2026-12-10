@@ -23,6 +23,9 @@ let currentLetter = null;
 let editingLetterId = null; // null = create mode, string = edit mode
 
 let examMode = 'sort'; // 'sort' | 'sheet'
+let examDifficulty = 'medium'; // 'easy' | 'medium' | 'hard'
+let currentExamSegments = []; // Segments shown in current exam (colons stripped in hard mode)
+let currentStandardSegments = []; // Same cut boundaries with original colons preserved
 let shuffledItems = [];
 let sortOrder = [];
 let sortUserRanks = [null, null, null, null, null, null];
@@ -59,14 +62,42 @@ async function apiRequest(url, options = {}) {
   return data;
 }
 
+function normalizeLetterRawText(raw) {
+  return String(raw || '')
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+function getLetterRawText(item) {
+  if (!item || typeof item !== 'object') return '';
+  if (typeof item.rawText === 'string' && item.rawText.trim()) {
+    return normalizeLetterRawText(item.rawText);
+  }
+  if (Array.isArray(item.segments) && item.segments.length > 0) {
+    return normalizeLetterRawText(
+      item.segments.map((s) => String(s?.text || '').trim()).filter(Boolean).join('\n')
+    );
+  }
+  return '';
+}
+
+function getPreviewSegments(item) {
+  const raw = getLetterRawText(item);
+  if (raw && window.LetterSplitter && typeof window.LetterSplitter.splitLetterIntoSixSegments === 'function') {
+    const split = window.LetterSplitter.splitLetterIntoSixSegments(raw);
+    if (split && split.length > 0) return split;
+  }
+  return Array.isArray(item?.segments) ? item.segments : [];
+}
+
 function readLegacyLocalLetters() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item) => item && typeof item.title === 'string' && Array.isArray(item.segments) && item.segments.length === 6
-    );
+    return sanitizeImportedArray(parsed);
   } catch {
     return [];
   }
@@ -150,19 +181,21 @@ function buildGitHubContentsUrl(cfg, includeRef = true) {
 function sanitizeImportedArray(parsed) {
   if (!Array.isArray(parsed)) return [];
   return parsed
-    .filter((item) => item && typeof item.title === 'string' && Array.isArray(item.segments) && item.segments.length === 6)
-    .map((item, idx) => ({
-      id: item.id || `letter-${Date.now()}-${idx}`,
-      title: item.title.trim(),
-      category: item.category || 'Tự thêm (Giáo trình)',
-      isCustom: true,
-      createdAt: item.createdAt || new Date().toISOString(),
-      updatedAt: item.updatedAt || new Date().toISOString(),
-      segments: item.segments.map((s) => ({
-        role: ROLE_OPTIONS.includes(s.role) ? s.role : '正文',
-        text: String(s.text || '').trim()
-      }))
-    }));
+    .map((item, idx) => {
+      if (!item || typeof item.title !== 'string' || !item.title.trim()) return null;
+      const rawText = getLetterRawText(item);
+      if (!rawText || rawText.replace(/\s+/g, '').length < 12) return null;
+      return {
+        id: item.id || `letter-${Date.now()}-${idx}`,
+        title: item.title.trim(),
+        category: item.category || 'Tự thêm (Giáo trình)',
+        isCustom: true,
+        createdAt: item.createdAt || new Date().toISOString(),
+        updatedAt: item.updatedAt || new Date().toISOString(),
+        rawText
+      };
+    })
+    .filter(Boolean);
 }
 
 async function fetchGitHubLetters(cfg) {
@@ -597,7 +630,7 @@ function renderLibrary() {
       return false;
     }
     if (!searchVal) return true;
-    const textPool = `${item.title} ${item.category} ${item.segments.map((s) => s.text).join(' ')}`.toLowerCase();
+    const textPool = `${item.title} ${item.category} ${getLetterRawText(item)}`.toLowerCase();
     return textPool.includes(searchVal);
   });
 
@@ -637,8 +670,11 @@ function renderLibrary() {
   }
 
   grid.innerHTML = filtered.map((item) => {
-    const previewSnippet = item.segments[0]?.text || '';
-    const bodySnippet = item.segments[2]?.text || item.segments[1]?.text || '';
+    const rawText = getLetterRawText(item);
+    const lines = rawText.split(/\r?\n+/).map((l) => l.trim()).filter(Boolean);
+    const previewSnippet = lines[0] || '';
+    const bodySnippet = lines.slice(2).join(' ') || lines[1] || '';
+    const charCount = rawText.replace(/\s+/g, '').length;
     const updatedLabel = formatShortDate(item.updatedAt || item.createdAt);
     const safeId = escapeHtml(item.id);
 
@@ -669,8 +705,9 @@ function renderLibrary() {
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap gap-1">
-              ${item.segments.map((s) => `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-zh">${escapeHtml(s.role)}</span>`).join('')}
+            <div class="flex flex-wrap gap-1.5 items-center">
+              <span class="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">Nguyên văn · ${charCount} chữ</span>
+              <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">Tự tách random</span>
             </div>
             ${updatedLabel ? `<span class="text-[10px] text-slate-400">${escapeHtml(updatedLabel)}</span>` : ''}
           </div>
@@ -717,20 +754,17 @@ function previewLetter(id) {
   const item = letters.find((l) => l.id === id);
   if (!item) return;
   const safeId = escapeHtml(item.id);
+  const rawText = getLetterRawText(item);
+  const previewSegments = getPreviewSegments(item);
+
   const bodyHtml = `
     <div class="space-y-4">
       <div class="bg-paper rounded-xl p-5 sm:p-6 border border-slate-200 font-serif-zh text-sm sm:text-base leading-loose text-slate-900 space-y-2.5">
-        ${renderStandardLetterHtml(item.segments)}
+        ${renderStandardLetterHtml(previewSegments)}
       </div>
       <div class="space-y-1.5">
-        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Cấu trúc 6 đoạn gốc</h4>
-        ${item.segments.map((s, idx) => `
-          <div class="flex items-start gap-2.5 text-xs bg-slate-50 p-2.5 rounded-lg border border-slate-100">
-            <span class="w-5 h-5 rounded-full bg-ink text-white font-bold flex items-center justify-center shrink-0">${idx + 1}</span>
-            <span class="px-1.5 py-0.5 rounded bg-blue-100 text-ink font-zh font-semibold shrink-0">${escapeHtml(s.role)}</span>
-            <span class="font-zh text-slate-700 leading-relaxed">${escapeHtml(s.text).replace(/\n/g, '<br/>')}</span>
-          </div>
-        `).join('')}
+        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Nguyên văn lưu trong DB</h4>
+        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 font-zh text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-line">${escapeHtml(rawText)}</div>
       </div>
     </div>
   `;
@@ -1045,29 +1079,22 @@ async function importJsonData() {
       return;
     }
 
+    const sanitized = sanitizeImportedArray(parsed);
     const existingIds = new Set(letters.map((l) => l.id));
     let addedCount = 0;
 
-    parsed.forEach((item, idx) => {
-      if (item && typeof item.title === 'string' && Array.isArray(item.segments) && item.segments.length === 6) {
-        const safeId = (item.id && !existingIds.has(item.id)) ? item.id : `imported-${Date.now()}-${idx}`;
-        existingIds.add(safeId);
-        letters.push({
-          id: safeId,
-          title: item.title.trim(),
-          category: item.category || 'Tự thêm (Giáo trình)',
-          isCustom: true,
-          segments: item.segments.map((s) => ({
-            role: ROLE_OPTIONS.includes(s.role) ? s.role : '正文',
-            text: String(s.text || '').trim()
-          }))
-        });
-        addedCount++;
-      }
+    sanitized.forEach((item, idx) => {
+      const safeId = (item.id && !existingIds.has(item.id)) ? item.id : `imported-${Date.now()}-${idx}`;
+      existingIds.add(safeId);
+      letters.push({
+        ...item,
+        id: safeId
+      });
+      addedCount++;
     });
 
     if (addedCount === 0) {
-      showToast('Không có bài hợp lệ (mỗi bài cần có tên và đủ 6 đoạn).', 'warning');
+      showToast('Không có bài hợp lệ (mỗi bài cần có tên và nội dung giáo trình).', 'warning');
       return;
     }
 
@@ -1109,16 +1136,16 @@ function updateEditorModeUi() {
     const target = letters.find((l) => l.id === editingLetterId);
     banner.classList.remove('hidden');
     editingName.textContent = target ? target.title : '';
-    heading.textContent = 'Chỉnh sửa giáo trình & cập nhật 6 đoạn';
+    heading.textContent = 'Chỉnh sửa giáo trình (Lưu nguyên văn)';
     saveBtn.textContent = 'Lưu thay đổi';
     saveStartBtn.innerHTML = '<span>🚀</span> Lưu thay đổi &amp; Làm bài ngay';
     cancelBtn.classList.remove('hidden');
   } else {
     banner.classList.add('hidden');
     editingName.textContent = '';
-    heading.textContent = 'Soạn đề từ Giáo trình & Tự động tách 6 đoạn';
+    heading.textContent = 'Thêm bài giáo trình mới (Lưu nguyên văn)';
     saveBtn.textContent = 'Lưu vào Kho đề';
-    saveStartBtn.innerHTML = '<span>🚀</span> Lưu vào kho đề &amp; Làm bài ngay';
+    saveStartBtn.innerHTML = '<span>🚀</span> Lưu &amp; Làm bài ngay';
     cancelBtn.classList.add('hidden');
   }
 }
@@ -1133,15 +1160,11 @@ function editLetter(id) {
   editingLetterId = item.id;
   document.getElementById('editor-title').value = item.title;
   setCategorySelectValue(item.category);
-  document.getElementById('editor-raw').value = item.segments.map((s) => s.text).join('\n');
+  document.getElementById('editor-raw').value = getLetterRawText(item);
 
-  editorDraftSegments = item.segments.map((s) => ({
-    role: ROLE_OPTIONS.includes(s.role) ? s.role : '正文',
-    text: s.text
-  }));
-
-  renderEditorSegments();
-  document.getElementById('editor-segments-panel').classList.remove('hidden');
+  editorDraftSegments = [];
+  document.getElementById('editor-segments-panel').classList.add('hidden');
+  document.getElementById('editor-segments-list').innerHTML = '';
   updateEditorModeUi();
   switchView('editor');
 }
@@ -1189,7 +1212,7 @@ function detectSegmentRole(text, idx, total) {
 function autoSplitText() {
   const raw = document.getElementById('editor-raw').value.trim();
   if (!raw) {
-    showToast('Vui lòng dán nội dung bức thư tiếng Trung trước khi tách.', 'warning');
+    showToast('Vui lòng dán nội dung bức thư tiếng Trung trước khi xem thử.', 'warning');
     return;
   }
 
@@ -1202,25 +1225,18 @@ function autoSplitText() {
   editorDraftSegments = segments;
   renderEditorSegments();
   document.getElementById('editor-segments-panel').classList.remove('hidden');
-  showToast('Đã tự động tách thành 6 đoạn đúng chuẩn giáo trình! Bạn có thể kiểm tra trước khi lưu.', 'success');
+  showToast('Đã xem thử tách thành 6 đoạn! Bản lưu trong kho vẫn giữ nguyên văn gốc.', 'info');
 }
 
 function renderEditorSegments() {
   const container = document.getElementById('editor-segments-list');
-  container.innerHTML = editorDraftSegments.map((seg, idx) => {
-    const lineCount = Math.min(10, Math.max(2, String(seg.text || '').split(/\r?\n/).length));
-    return `
-      <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row gap-3 items-start">
-        <div class="flex sm:flex-col items-center gap-2 shrink-0 w-full sm:w-32">
-          <span class="px-2.5 py-1 rounded-lg bg-ink text-white text-xs font-bold">Đoạn ${idx + 1}</span>
-          <select id="edit-seg-role-${idx}" class="flex-1 sm:w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-zh font-semibold text-ink focus:outline-none focus:border-ink">
-            ${ROLE_OPTIONS.map((r) => `<option value="${r}" ${seg.role === r ? 'selected' : ''}>${r}</option>`).join('')}
-          </select>
-        </div>
-        <textarea id="edit-seg-text-${idx}" rows="${lineCount}" class="w-full p-2.5 rounded-lg border border-slate-200 bg-white font-zh text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-ink/20 focus:border-ink">${escapeHtml(seg.text)}</textarea>
-      </div>
-    `;
-  }).join('');
+  container.innerHTML = editorDraftSegments.map((seg, idx) => `
+    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2.5">
+      <span class="px-2 py-0.5 rounded-lg bg-ink text-white text-xs font-bold shrink-0">Đoạn ${idx + 1}</span>
+      <span class="px-2 py-0.5 rounded-lg bg-blue-50 text-ink border border-blue-200 text-xs font-zh font-semibold shrink-0">${escapeHtml(seg.role)}</span>
+      <div class="font-zh text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-line">${escapeHtml(seg.text)}</div>
+    </div>
+  `).join('');
 }
 
 async function saveCustomLetter(startImmediately) {
@@ -1228,6 +1244,7 @@ async function saveCustomLetter(startImmediately) {
 
   const title = document.getElementById('editor-title').value.trim();
   const category = document.getElementById('editor-category').value;
+  const rawText = normalizeLetterRawText(document.getElementById('editor-raw').value);
 
   if (!title) {
     showToast('Vui lòng nhập tên bài ôn tập trước khi lưu.', 'warning');
@@ -1235,20 +1252,17 @@ async function saveCustomLetter(startImmediately) {
     return;
   }
 
-  const segments = [];
-  for (let i = 0; i < 6; i++) {
-    const roleEl = document.getElementById(`edit-seg-role-${i}`);
-    const textEl = document.getElementById(`edit-seg-text-${i}`);
-    const textVal = (textEl?.value || '').trim();
-    if (!textVal) {
-      showToast(`Đoạn ${i + 1} đang bị trống. Vui lòng điền đủ 6 đoạn!`, 'warning');
-      if (textEl) textEl.focus();
-      return;
-    }
-    segments.push({
-      role: roleEl ? roleEl.value : '正文',
-      text: textVal
-    });
+  if (!rawText || rawText.replace(/\s+/g, '').length < 12) {
+    showToast('Vui lòng dán toàn bộ nội dung giáo trình (tối thiểu 12 ký tự).', 'warning');
+    document.getElementById('editor-raw').focus();
+    return;
+  }
+
+  const testSplit = window.LetterSplitter.splitLetterIntoSixSegments(rawText);
+  if (!testSplit || testSplit.length < 6) {
+    showToast('Nội dung hiện tại chưa đủ độ dài/câu để tách thành 6 đoạn khi luyện thi.', 'warning');
+    document.getElementById('editor-raw').focus();
+    return;
   }
 
   isSavingLetter = true;
@@ -1272,7 +1286,7 @@ async function saveCustomLetter(startImmediately) {
               title,
               category,
               isCustom: true,
-              segments,
+              rawText,
               createdAt: now,
               updatedAt: now
             };
@@ -1282,16 +1296,17 @@ async function saveCustomLetter(startImmediately) {
             ...list[idx],
             title,
             category,
-            segments,
+            rawText,
             updatedAt: now
           };
+          delete savedItem.segments;
           list[idx] = savedItem;
           return list;
         }, `Update curriculum: ${title}`);
       } else if (storageMode === 'api') {
         const res = await apiRequest(`/api/letters/${encodeURIComponent(editingLetterId)}`, {
           method: 'PUT',
-          body: JSON.stringify({ title, category, segments })
+          body: JSON.stringify({ title, category, rawText })
         });
         savedItem = res.item;
         letters = letters.map((l) => (l.id === savedItem.id ? savedItem : l));
@@ -1302,9 +1317,10 @@ async function saveCustomLetter(startImmediately) {
           ...letters[idx],
           title,
           category,
-          segments,
+          rawText,
           updatedAt: new Date().toISOString()
         };
+        delete savedItem.segments;
         letters = letters.map((l) => (l.id === savedItem.id ? savedItem : l));
         saveLocalLettersFallback();
       }
@@ -1314,7 +1330,7 @@ async function saveCustomLetter(startImmediately) {
       }
       showToast(
         storageMode === 'github'
-          ? 'Đã cập nhật và lưu thẳng lên GitHub!'
+          ? 'Đã cập nhật nguyên văn và lưu thẳng lên GitHub!'
           : 'Đã cập nhật bài giáo trình thành công!',
         'success'
       );
@@ -1326,7 +1342,7 @@ async function saveCustomLetter(startImmediately) {
           title,
           category,
           isCustom: true,
-          segments,
+          rawText,
           createdAt: now,
           updatedAt: now
         };
@@ -1337,7 +1353,7 @@ async function saveCustomLetter(startImmediately) {
       } else if (storageMode === 'api') {
         const res = await apiRequest('/api/letters', {
           method: 'POST',
-          body: JSON.stringify({ title, category, segments })
+          body: JSON.stringify({ title, category, rawText })
         });
         savedItem = res.item;
         letters.unshift(savedItem);
@@ -1348,7 +1364,7 @@ async function saveCustomLetter(startImmediately) {
           title,
           category,
           isCustom: true,
-          segments,
+          rawText,
           createdAt: now,
           updatedAt: now
         };
@@ -1358,8 +1374,8 @@ async function saveCustomLetter(startImmediately) {
 
       showToast(
         storageMode === 'github'
-          ? 'Đã lưu bài mới trực tiếp lên GitHub!'
-          : 'Đã lưu bài vào Kho Giáo Trình!',
+          ? 'Đã lưu nguyên văn mới trực tiếp lên GitHub!'
+          : 'Đã lưu nguyên văn vào Kho Giáo Trình!',
         'success'
       );
     }
@@ -1383,6 +1399,62 @@ async function saveCustomLetter(startImmediately) {
 // =========================================================================
 // 8. VIEW 3: EXAM WORKSPACE (MODE 1: QUICK SORT & MODE 2: 答题卡)
 // =========================================================================
+function updateDifficultyUi() {
+  const levels = {
+    easy: {
+      btnId: 'diff-btn-easy',
+      activeClass: 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-emerald-600 text-white shadow-sm',
+      hintClass: 'text-xs px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-900 flex flex-wrap items-center justify-between gap-2',
+      desc: '🌱 Mức Dễ: Tách theo bố cục chuẩn ổn định (标题 – 称呼 – 3×正文 – 落款与日期), giữ nguyên toàn bộ dấu câu.'
+    },
+    medium: {
+      btnId: 'diff-btn-medium',
+      activeClass: 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-ink text-white shadow-sm',
+      hintClass: 'text-xs px-3 py-2 rounded-xl bg-blue-50/70 border border-blue-200 text-ink flex flex-wrap items-center justify-between gap-2',
+      desc: '⚡ Mức Trung bình: Tự động cắt ngẫu nhiên phần 正文 theo ranh giới câu & luân phiên tách/gộp 落款与日期, giữ dấu :.'
+    },
+    hard: {
+      btnId: 'diff-btn-hard',
+      activeClass: 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-crimson text-white shadow-sm',
+      hintClass: 'text-xs px-3 py-2 rounded-xl bg-red-50/80 border border-red-200 text-crimson flex flex-wrap items-center justify-between gap-2',
+      desc: '🔥 Mức Khó: Tách ngẫu nhiên sâu theo cả mệnh đề/mục liệt kê VÀ bỏ toàn bộ dấu : / ： trên đề bài để tăng độ thử thách.'
+    }
+  };
+
+  Object.keys(levels).forEach((lvl) => {
+    const btn = document.getElementById(levels[lvl].btnId);
+    if (!btn) return;
+    btn.className = lvl === examDifficulty
+      ? levels[lvl].activeClass
+      : 'px-3 py-1.5 rounded-lg text-xs font-medium transition text-slate-600 hover:text-slate-900';
+  });
+
+  const hintBox = document.getElementById('exam-difficulty-hint');
+  const descEl = document.getElementById('exam-difficulty-desc');
+  if (hintBox && descEl) {
+    hintBox.className = levels[examDifficulty].hintClass;
+    descEl.textContent = levels[examDifficulty].desc;
+  }
+}
+
+function setExamDifficulty(level) {
+  if (!['easy', 'medium', 'hard'].includes(level)) return;
+  examDifficulty = level;
+
+  const hintsToggle = document.getElementById('toggle-role-hints');
+  if (hintsToggle) {
+    hintsToggle.checked = level !== 'hard';
+  }
+
+  updateDifficultyUi();
+
+  if (currentLetter) {
+    startExam(currentLetter.id);
+    const labelMap = { easy: 'Dễ', medium: 'Trung bình', hard: 'Khó (Bỏ dấu :)' };
+    showToast(`Đã chuyển sang mức ${labelMap[level]} và tách lại đề ngẫu nhiên!`, 'info');
+  }
+}
+
 function startExam(letterId) {
   const found = letters.find((l) => l.id === letterId);
   if (!found) {
@@ -1391,7 +1463,12 @@ function startExam(letterId) {
   }
   currentLetter = found;
 
-  const baseItems = currentLetter.segments.map((seg, idx) => ({
+  const rawText = getLetterRawText(currentLetter);
+  const splitResult = window.LetterSplitter.splitLetterByDifficulty(rawText, examDifficulty);
+  currentExamSegments = splitResult.examSegments;
+  currentStandardSegments = splitResult.standardSegments;
+
+  const baseItems = currentExamSegments.map((seg, idx) => ({
     correctIndex: idx,
     role: seg.role,
     text: seg.text,
@@ -1406,6 +1483,13 @@ function startExam(letterId) {
   sortOrder = [...shuffledItems];
   sortUserRanks = [null, null, null, null, null, null];
 
+  const currentIndex = letters.findIndex((l) => l.id === currentLetter.id);
+  const posBadge = document.getElementById('exam-position-badge');
+  if (posBadge) {
+    posBadge.textContent = currentIndex !== -1 ? `Bài ${currentIndex + 1} / ${letters.length}` : '';
+  }
+  updateSequentialExamButtons();
+
   document.getElementById('exam-category-badge').textContent = currentLetter.category || 'Giáo trình';
   document.getElementById('exam-title').textContent = currentLetter.title;
 
@@ -1414,11 +1498,43 @@ function startExam(letterId) {
 
   switchView('exam');
   setExamMode(examMode);
+  updateDifficultyUi();
   renderSortableList();
   renderSheetSourceList();
   renderSheetInputs(true);
   renderQuickSeqButtons();
   startTimer();
+}
+
+function updateSequentialExamButtons() {
+  const canNavigate = letters.length > 1;
+  ['btn-exam-prev', 'btn-exam-next', 'btn-res-prev', 'btn-res-next'].forEach((btnId) => {
+    const btn = document.getElementById(btnId);
+    if (btn) btn.disabled = !canNavigate;
+  });
+}
+
+function navigateExamByOffset(delta) {
+  if (letters.length === 0) {
+    showToast('Kho đề đang trống. Hãy thêm ít nhất 1 bài trước khi vào Phòng Thi!', 'warning');
+    openNewEditor();
+    return;
+  }
+
+  if (letters.length === 1) {
+    startExam(letters[0].id);
+    showToast('Kho hiện chỉ có 1 bài — đã trộn lại thứ tự bài hiện tại!', 'info');
+    return;
+  }
+
+  const currentIdx = currentLetter ? letters.findIndex((l) => l.id === currentLetter.id) : 0;
+  const safeIdx = currentIdx === -1 ? 0 : currentIdx;
+  const nextIdx = (safeIdx + delta + letters.length) % letters.length;
+  const nextLetter = letters[nextIdx];
+
+  startExam(nextLetter.id);
+  const dirLabel = delta < 0 ? 'bài trước' : 'bài tiếp theo';
+  showToast(`Chuyển sang ${dirLabel} (${nextIdx + 1}/${letters.length}): ${nextLetter.title}`, 'info');
 }
 
 function startRandomExam() {
@@ -1488,37 +1604,35 @@ function setExamMode(mode) {
 function renderSortableList() {
   const container = document.getElementById('sortable-list');
   container.innerHTML = sortOrder.map((item, pos) => {
-    const currentRank = sortUserRanks[pos];
     return `
     <div
       data-pos="${pos}"
-      class="sort-card flex items-center gap-3 p-3.5 sm:p-4 rounded-xl bg-white border border-slate-200 hover:border-ink/40 shadow-sm transition"
+      class="sort-card flex flex-col sm:flex-row sm:items-center gap-3 p-3.5 sm:p-4 rounded-xl bg-white border border-slate-200 hover:border-ink/40 shadow-sm transition"
     >
-      <div class="flex flex-col items-center gap-1 shrink-0">
-        <span class="text-[10px] font-semibold text-slate-400 uppercase">Đoạn</span>
-        <span class="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center border border-slate-200">${pos + 1}</span>
+      <div class="flex items-start gap-3 flex-1 min-w-0">
+        <div class="flex flex-col items-center gap-1 shrink-0">
+          <span class="text-[10px] font-semibold text-slate-400 uppercase">Đoạn</span>
+          <span class="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center border border-slate-200">${pos + 1}</span>
+        </div>
+
+        <div class="flex-1 min-w-0 font-zh text-sm sm:text-base text-slate-800 leading-relaxed break-words">
+          ${escapeHtml(item.text).replace(/\n/g, '<br/>')}
+        </div>
       </div>
 
-      <div class="flex-1 min-w-0 font-zh text-sm sm:text-base text-slate-800 leading-relaxed break-words">
-        ${escapeHtml(item.text).replace(/\n/g, '<br/>')}
-      </div>
-
-      <div class="flex flex-col items-center gap-1 shrink-0">
-        <label for="sort-pos-input-${pos}" class="text-[10px] font-semibold text-slate-500 whitespace-nowrap">Thứ tự</label>
-        <input
-          id="sort-pos-input-${pos}"
-          type="text"
-          inputmode="numeric"
-          value="${currentRank !== null ? currentRank : ''}"
-          placeholder="1-6"
-          onfocus="this.select()"
-          onclick="this.select()"
-          oninput="handleSortPositionInput(${pos}, this)"
-          onkeydown="handleSortPositionKeydown(event, this)"
-          aria-label="Điền số thứ tự từ 1 đến 6 cho đoạn ${pos + 1}"
-          title="Điền số thứ tự từ 1 đến 6"
-          class="w-12 h-11 text-center rounded-xl border-2 border-slate-200 bg-white focus:border-ink focus:ring-2 focus:ring-ink/20 font-mono font-bold text-base text-ink placeholder:text-slate-300 placeholder:font-normal placeholder:text-xs focus:outline-none transition"
-        />
+      <div id="sort-pos-picker-${pos}" tabindex="-1" class="flex flex-col items-start sm:items-end gap-1.5 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 focus:outline-none">
+        <span class="text-[10px] font-semibold text-slate-500 whitespace-nowrap">Chọn số thứ tự:</span>
+        <div class="grid grid-cols-6 sm:grid-cols-3 gap-1.5" role="group" aria-label="Chọn số thứ tự từ 1 đến 6 cho đoạn ${pos + 1}">
+          ${[1, 2, 3, 4, 5, 6].map((num) => `
+            <button
+              type="button"
+              id="sort-pos-btn-${pos}-${num}"
+              onclick="selectSortPosition(${pos}, ${num})"
+              class="w-9 h-9 rounded-full border-2 font-mono font-bold text-sm transition flex items-center justify-center select-none"
+              aria-pressed="false"
+            >${num}</button>
+          `).join('')}
+        </div>
       </div>
     </div>
   `;
@@ -1540,27 +1654,32 @@ function updateSortRanksStatus() {
     .map(Number)
     .sort((a, b) => a - b);
 
-  sortUserRanks.forEach((rank, idx) => {
-    const inputEl = document.getElementById(`sort-pos-input-${idx}`);
-    if (!inputEl) return;
-    inputEl.classList.remove(
-      'border-slate-200', 'bg-white', 'text-ink',
-      'border-ink', 'bg-blue-50/40',
-      'border-crimson', 'bg-red-50/60', 'text-crimson'
-    );
-    if (rank === null) {
-      inputEl.classList.add('border-slate-200', 'bg-white', 'text-ink');
-    } else if (counts[rank] > 1) {
-      inputEl.classList.add('border-crimson', 'bg-red-50/60', 'text-crimson');
-    } else {
-      inputEl.classList.add('border-ink', 'bg-blue-50/40', 'text-ink');
+  sortUserRanks.forEach((selectedRank, idx) => {
+    for (let num = 1; num <= 6; num++) {
+      const btn = document.getElementById(`sort-pos-btn-${idx}-${num}`);
+      if (!btn) continue;
+
+      const isSelected = selectedRank === num;
+      const isDuplicate = isSelected && counts[num] > 1;
+      const isUsedElsewhere = !isSelected && (counts[num] || 0) > 0;
+
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      if (isDuplicate) {
+        btn.className = 'w-9 h-9 rounded-full border-2 border-crimson bg-crimson text-white font-mono font-bold text-sm shadow-sm ring-2 ring-red-200 transition flex items-center justify-center select-none';
+      } else if (isSelected) {
+        btn.className = 'w-9 h-9 rounded-full border-2 border-ink bg-ink text-white font-mono font-bold text-sm shadow-sm transition flex items-center justify-center select-none';
+      } else if (isUsedElsewhere) {
+        btn.className = 'w-9 h-9 rounded-full border-2 border-slate-200 bg-slate-100 text-slate-400 hover:border-ink/50 hover:text-ink font-mono font-bold text-sm transition flex items-center justify-center select-none';
+      } else {
+        btn.className = 'w-9 h-9 rounded-full border-2 border-slate-300 bg-white text-slate-700 hover:border-ink hover:bg-blue-50 font-mono font-bold text-sm transition flex items-center justify-center select-none';
+      }
     }
   });
 
   const filledCount = sortUserRanks.filter((r) => r !== null).length;
   const filledStatusEl = document.getElementById('sort-filled-status');
   if (filledStatusEl) {
-    filledStatusEl.textContent = `Đã điền: ${filledCount} / 6`;
+    filledStatusEl.textContent = `Đã chọn: ${filledCount} / 6`;
   }
 
   const seqParts = [];
@@ -1595,34 +1714,13 @@ function updateSortRanksStatus() {
   }
 }
 
-function handleSortPositionInput(cardIdx, inputEl) {
-  const digits = String(inputEl.value || '').replace(/[^1-6]/g, '');
-  if (!digits) {
-    inputEl.value = '';
-    sortUserRanks[cardIdx] = null;
-    updateSortRanksStatus();
-    return;
-  }
-
-  const nextRank = Number(digits.slice(-1));
-  inputEl.value = String(nextRank);
-  sortUserRanks[cardIdx] = nextRank;
+function selectSortPosition(cardIdx, num) {
+  sortUserRanks[cardIdx] = sortUserRanks[cardIdx] === num ? null : num;
   updateSortRanksStatus();
-}
-
-function handleSortPositionKeydown(event, inputEl) {
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    inputEl.blur();
-  }
 }
 
 function clearSortRanks() {
   sortUserRanks = [null, null, null, null, null, null];
-  for (let i = 0; i < 6; i++) {
-    const inputEl = document.getElementById(`sort-pos-input-${i}`);
-    if (inputEl) inputEl.value = '';
-  }
   updateSortRanksStatus();
 }
 
@@ -1663,7 +1761,7 @@ function renderSheetInputs(resetValues = false) {
     }
   }
 
-  container.innerHTML = currentLetter.segments.map((seg, idx) => `
+  container.innerHTML = currentExamSegments.map((seg, idx) => `
     <div class="space-y-1.5">
       <div class="flex items-center justify-between">
         <label for="sheet-ans-${idx}" class="text-xs font-bold text-slate-700 flex items-center gap-2">
@@ -1682,26 +1780,98 @@ function renderSheetInputs(resetValues = false) {
   `).join('');
 }
 
+function getSheetSeqDigits() {
+  const input = document.getElementById('sheet-seq-input');
+  return input ? (input.value.match(/[1-6]/g) || []) : [];
+}
+
+function setSheetSeqDigits(digits) {
+  const input = document.getElementById('sheet-seq-input');
+  if (input) {
+    input.value = digits.slice(0, 6).join(' - ');
+  }
+  renderQuickSeqButtons();
+}
+
 function renderQuickSeqButtons() {
+  const digits = getSheetSeqDigits();
+  const slotsEl = document.getElementById('sheet-seq-slots');
+  if (slotsEl) {
+    slotsEl.innerHTML = [0, 1, 2, 3, 4, 5].map((slotIdx) => {
+      const val = digits[slotIdx];
+      if (val) {
+        return `
+          <button
+            type="button"
+            onclick="removeSeqSlot(${slotIdx})"
+            title="Nhấn để bỏ số này"
+            class="w-9 h-9 rounded-full bg-crimson text-white font-mono text-sm font-bold shadow-sm hover:bg-red-800 transition flex items-center justify-center"
+          >${val}</button>
+        `;
+      }
+      return `
+        <span class="w-9 h-9 rounded-full border-2 border-dashed border-amber-300 bg-amber-50/50 text-amber-400 font-mono text-xs font-semibold flex items-center justify-center">
+          ${slotIdx + 1}
+        </span>
+      `;
+    }).join('');
+  }
+
   const container = document.getElementById('quick-seq-buttons');
-  container.innerHTML = [1, 2, 3, 4, 5, 6].map((num) => `
-    <button onclick="appendSeqNumber(${num})" class="w-7 h-7 rounded-lg bg-white border border-amber-300 hover:bg-amber-200 text-amber-900 font-mono text-xs font-bold transition">
-      ${num}
-    </button>
-  `).join('');
+  if (container) {
+    const usedSet = new Set(digits.map(Number));
+    container.innerHTML = [1, 2, 3, 4, 5, 6].map((num) => {
+      const isPicked = usedSet.has(num);
+      return `
+        <button
+          type="button"
+          onclick="toggleSeqNumber(${num})"
+          aria-pressed="${isPicked ? 'true' : 'false'}"
+          class="w-10 h-10 rounded-full border-2 font-mono text-sm font-bold transition flex items-center justify-center select-none ${
+            isPicked
+              ? 'border-ink bg-ink text-white shadow-sm'
+              : 'border-amber-400 bg-white text-amber-900 hover:bg-amber-200'
+          }"
+        >${num}</button>
+      `;
+    }).join('');
+  }
+}
+
+function toggleSeqNumber(num) {
+  const strNum = String(num);
+  const currentDigits = getSheetSeqDigits();
+  const existingIdx = currentDigits.indexOf(strNum);
+  if (existingIdx !== -1) {
+    currentDigits.splice(existingIdx, 1);
+    setSheetSeqDigits(currentDigits);
+    return;
+  }
+  if (currentDigits.length >= 6) return;
+  currentDigits.push(strNum);
+  setSheetSeqDigits(currentDigits);
+}
+
+function removeSeqSlot(slotIdx) {
+  const currentDigits = getSheetSeqDigits();
+  if (slotIdx < 0 || slotIdx >= currentDigits.length) return;
+  currentDigits.splice(slotIdx, 1);
+  setSheetSeqDigits(currentDigits);
+}
+
+function popSeqNumber() {
+  const currentDigits = getSheetSeqDigits();
+  if (currentDigits.length === 0) return;
+  currentDigits.pop();
+  setSheetSeqDigits(currentDigits);
 }
 
 function appendSeqNumber(num) {
-  const input = document.getElementById('sheet-seq-input');
-  const currentDigits = (input.value.match(/[1-6]/g) || []);
-  if (currentDigits.length >= 6) return;
-  currentDigits.push(String(num));
-  input.value = currentDigits.join(' - ');
+  toggleSeqNumber(num);
 }
 
 function clearSeqInput() {
-  const input = document.getElementById('sheet-seq-input');
-  if (input) input.value = '';
+  setSheetSeqDigits([]);
 }
 
 // =========================================================================
@@ -1716,8 +1886,8 @@ function getCorrectSequenceNumbers() {
   return result;
 }
 
-function normalizeTextForDiff(str) {
-  return String(str || '')
+function normalizeTextForDiff(str, ignoreColons = false) {
+  let normalized = String(str || '')
     .replace(/[\s\u3000]+/g, '')
     .replace(/,/g, '，')
     .replace(/\./g, '。')
@@ -1727,11 +1897,16 @@ function normalizeTextForDiff(str) {
     .replace(/\?/g, '？')
     .replace(/\(/g, '（')
     .replace(/\)/g, '）');
+  if (ignoreColons) {
+    normalized = normalized.replace(/：/g, '');
+  }
+  return normalized;
 }
 
 function computeCharDiff(expectedRaw, actualRaw) {
-  const exp = normalizeTextForDiff(expectedRaw);
-  const act = normalizeTextForDiff(actualRaw);
+  const ignoreColons = examDifficulty === 'hard';
+  const exp = normalizeTextForDiff(expectedRaw, ignoreColons);
+  const act = normalizeTextForDiff(actualRaw, ignoreColons);
   const m = exp.length;
   const n = act.length;
 
@@ -1797,8 +1972,10 @@ function computeCharDiff(expectedRaw, actualRaw) {
 function gradeSortMode() {
   const firstEmptyIdx = sortUserRanks.findIndex((r) => r === null);
   if (firstEmptyIdx !== -1) {
-    showToast('Vui lòng điền đủ số thứ tự (1–6) cho cả 6 đoạn trước khi nộp bài!', 'warning');
-    document.getElementById(`sort-pos-input-${firstEmptyIdx}`)?.focus();
+    showToast('Vui lòng chọn đủ số thứ tự (1–6) cho cả 6 đoạn trước khi nộp bài!', 'warning');
+    const picker = document.getElementById(`sort-pos-picker-${firstEmptyIdx}`);
+    picker?.focus();
+    picker?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
 
@@ -1813,7 +1990,9 @@ function gradeSortMode() {
   if (seen.size !== 6) {
     showToast('Các số thứ tự từ 1 đến 6 không được trùng nhau. Vui lòng kiểm tra lại!', 'warning');
     if (firstDupIdx !== -1) {
-      document.getElementById(`sort-pos-input-${firstDupIdx}`)?.focus();
+      const picker = document.getElementById(`sort-pos-picker-${firstDupIdx}`);
+      picker?.focus();
+      picker?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     return;
   }
@@ -1834,7 +2013,7 @@ function gradeSortMode() {
     totalScore += points;
     return {
       pos: pos + 1,
-      expectedSeg: currentLetter.segments[pos],
+      expectedSeg: currentStandardSegments[pos] || currentExamSegments[pos],
       expectedNum: correctSeq[pos],
       userNum: item.displayNum,
       userText: item.text,
@@ -1861,8 +2040,10 @@ function gradeSheetMode() {
   const parsedDigits = seqRaw.match(/[1-6]/g) || [];
 
   if (parsedDigits.length < 6) {
-    showToast('Yêu cầu bắt buộc: Hãy viết đủ 6 số thứ tự đã sắp xếp ở ô cuối bài trước khi nộp!', 'warning');
-    document.getElementById('sheet-seq-input')?.focus();
+    showToast('Yêu cầu bắt buộc: Hãy chọn đủ 6 số thứ tự đã sắp xếp ở ô cuối bài trước khi nộp!', 'warning');
+    const picker = document.getElementById('sheet-seq-picker');
+    picker?.focus();
+    picker?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
 
@@ -1875,10 +2056,11 @@ function gradeSheetMode() {
   const details = [];
 
   for (let pos = 0; pos < 6; pos++) {
-    const expectedSeg = currentLetter.segments[pos];
+    const expectedSeg = currentStandardSegments[pos] || currentExamSegments[pos];
+    const examPromptSeg = currentExamSegments[pos] || expectedSeg;
     const expectedNum = correctSeq[pos];
     const userText = (document.getElementById(`sheet-ans-${pos}`)?.value || '').trim();
-    const diff = computeCharDiff(expectedSeg.text, userText);
+    const diff = computeCharDiff(examPromptSeg.text, userText);
     const pct = Math.round(diff.accuracy * 100);
 
     let points = 0;
@@ -1999,7 +2181,9 @@ function showResults(report) {
     </div>
   `).join('');
 
-  document.getElementById('res-standard-letter').innerHTML = renderStandardLetterHtml(currentLetter.segments);
+  document.getElementById('res-standard-letter').innerHTML = renderStandardLetterHtml(
+    currentStandardSegments.length ? currentStandardSegments : getPreviewSegments(currentLetter)
+  );
 
   switchView('result');
 }
